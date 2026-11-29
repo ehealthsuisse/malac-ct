@@ -18,8 +18,8 @@ listOClasses = {
     ".2.fsh":["fsh2", "Fsh2"],
     ".1.svsextelga.xml":["svsextelga", "SVSextELGA1Sub"],
     ".2.svsextelga.xml":["svsextelga", "SVSextELGA2Sub"],
-    ".4.fhir.xml":["fhir4_cs_and_vs", "FHIR4CsAndVs"],
-    ".4.fhir.json":["fhir4_cs_and_vs", "FHIR4CsAndVsJson"]
+    ".4.fhir.xml":["fhir4_cs_vs_cm", "FHIR4CsVsCm"],
+    ".4.fhir.json":["fhir4_cs_vs_cm", "FHIR4CsVsCmJson"]
     }
 listIClasses = listOClasses | {
     ".icd.mdb":["ext_aut", "BMGICD"],
