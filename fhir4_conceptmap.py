@@ -80,6 +80,10 @@ class ConceptMap(supermod.ConceptMap, pcam.PropCsvAndMaster):
         return pcam.Resource.ConceptMap.value
 
     @pcam.trim_output
+    def get_id(self):
+        return f4csvscm.get_id(super())
+
+    @pcam.trim_output
     def get_profiles(self):
         return f4csvscm.get_profiles(super())
 
@@ -168,6 +172,118 @@ class ConceptMap(supermod.ConceptMap, pcam.PropCsvAndMaster):
         return f4csvscm.get_copyright(super())
 
     @pcam.trim_output
+    def get_immutable(self):
+        """Return ConceptMap.immutable. Field from ValueSet.
+
+        Required because some exporto() (e.g. in prop_csv_and_master.py) do not check if resource is a CodeSystem or ValueSet.
+        """
+        return None
+
+    @pcam.trim_output
+    def get_casesensitive(self):
+        """Return ConceptMap.caseSensitive. Field from CodeSystem.
+
+        Required because some exporto() (e.g. in prop_csv_and_master.py) do not check if resource is a CodeSystem or ValueSet.
+        """
+        return None
+
+    @pcam.trim_output
+    def get_valueset(self):
+        """Return ConceptMap.valueSet. Field from CodeSystem.
+
+        Required because some exporto() (e.g. in prop_csv_and_master.py) do not check if resource is a CodeSystem or ValueSet.
+        """
+        return None
+
+    @pcam.trim_output
+    def get_hierarchymeaning(self):
+        """Return ConceptMap.hierarchyMeaning. Field from CodeSystem.
+
+        Required because some exporto() (e.g. in prop_csv_and_master.py) do not check if resource is a CodeSystem or ValueSet.
+        """
+        return None
+
+    @pcam.trim_output
+    def get_compositional(self):
+        """Return ConceptMap.compositional. Field from CodeSystem.
+
+        Required because some exporto() (e.g. in prop_csv_and_master.py) do not check if resource is a CodeSystem or ValueSet.
+        """
+        return None
+
+    @pcam.trim_output
+    def get_versionneeded(self):
+        """Return ConceptMap.versionNeeded. Field from CodeSystem.
+
+        Required because some exporto() (e.g. in prop_csv_and_master.py) do not check if resource is a CodeSystem or ValueSet.
+        """
+        return None
+
+    @pcam.trim_output
+    def get_content(self):
+        """Return ConceptMap.content. Field from CodeSystem.
+
+        Required because some exporto() (e.g. in prop_csv_and_master.py) do not check if resource is a CodeSystem or ValueSet.
+        """
+        return None
+
+    @pcam.trim_output
+    def get_supplements(self):
+        """Return ConceptMap.supplements. Field from CodeSystem.
+
+        Required because some exporto() (e.g. in prop_csv_and_master.py) do not check if resource is a CodeSystem or ValueSet.
+        """
+        return None
+
+    @pcam.trim_output
+    def get_count(self):
+        """Return ConceptMap.count. Field from CodeSystem.
+
+        Required because some exporto() (e.g. in prop_csv_and_master.py) do not check if resource is a CodeSystem or ValueSet.
+        """
+        return None
+
+    @pcam.trim_output
+    def get_filter(self):
+        """Return ConceptMap.filter. Field from CodeSystem.
+
+        Required because some exporto() (e.g. in prop_csv_and_master.py) do not check if resource is a CodeSystem or ValueSet.
+        """
+        return []
+
+    @pcam.trim_output
+    def get_property(self):
+        """Return ConceptMap.property. Field from CodeSystem.
+
+        Required because some exporto() (e.g. in prop_csv_and_master.py) do not check if resource is a CodeSystem or ValueSet.
+        """
+        return []
+
+    @pcam.trim_output
+    def get_lockeddate(self):
+        """Return ConceptMap.lockedDate. Field from ValueSet.
+
+        Required because some exporto() (e.g. in prop_csv_and_master.py) do not check if resource is a CodeSystem or ValueSet.
+        """
+        return None
+
+    @pcam.trim_output
+    def get_inactive(self):
+        """Return ConceptMap.inactive. Field from ValueSet.
+
+        Required because some exporto() (e.g. in prop_csv_and_master.py) do not check if resource is a CodeSystem or ValueSet.
+        """
+        return None
+
+    @pcam.trim_output
+    def get_concept(self):
+        """Return ConceptMap.concept. Field from CodeSystem/ValueSet.
+
+        Required because some exporto() (e.g. in prop_csv_and_master.py) do not check if resource is a CodeSystem or ValueSet.
+        """
+        return []
+    
+    @pcam.trim_output
     def get_sourcecanonical(self):
         """Return ConceptMap.sourceCanonical.
         """
@@ -200,6 +316,23 @@ class ConceptMap(supermod.ConceptMap, pcam.PropCsvAndMaster):
                 if tmp := one_group.get_target():
                     the_group.target = tmp.get_value()
 
+                if tmp := one_group.get_unmapped():
+                    the_unmapped = pcam.CMGroup.CMUnmapped()
+
+                    if tmp_mode := tmp.get_mode():
+                        the_unmapped.mode = tmp_mode.get_value()
+
+                    if tmp_code := tmp.get_code():
+                        the_unmapped.code = tmp_code.get_value()
+
+                    if tmp_display := tmp.get_display():
+                        the_unmapped.display = tmp_display.get_value()
+
+                    # R4 ConceptMap.group.unmapped has no relationship element.
+                    # The spreadsheet-only relationship value is therefore not
+                    # read from FHIR R4 JSON.
+                    the_group.unmapped = the_unmapped
+
                 if tmp := one_group.get_element():
                     element_list = tmp
                     for one_element in element_list:
@@ -223,10 +356,23 @@ class ConceptMap(supermod.ConceptMap, pcam.PropCsvAndMaster):
                                     the_target.display = tmp.get_value()
 
                                 if tmp := one_target.get_equivalence():
-                                    the_target.equivalence = pcam.ConceptMapEquivalence(tmp.get_value())
+                                    the_target.equivalence = tmp.get_value()
 
                                 if tmp := one_target.get_comment():
                                     the_target.comment = tmp.get_value()
+
+                                if tmp := one_target.get_dependsOn():
+                                    depends_on_list = tmp
+                                    for one_depends_on in depends_on_list:
+                                        the_depends_on = pcam.CMGroup.CMElement.CMTarget.CMTargetDependsOn()
+
+                                        if tmp := one_depends_on.get_property():
+                                            the_depends_on.property = tmp.get_value()
+
+                                        if tmp := one_depends_on.get_value():
+                                            the_depends_on.value = tmp.get_value()
+
+                                        the_target.dependsOn.append(the_depends_on)
 
                                 the_element.target.append(the_target)
 
@@ -265,6 +411,26 @@ class ConceptMap(supermod.ConceptMap, pcam.PropCsvAndMaster):
                 if tmp := one_group.target:
                     the_group.set_target(uriSub(value=tmp))
 
+                if tmp := one_group.unmapped:
+                    # R4 has no ConceptMap.group.unmapped.relationship element.
+                    # Therefore, the spreadsheet-only relationship value is not
+                    # exported to R4 JSON.
+                    if tmp.mode or tmp.code or tmp.display:
+                        the_unmapped = ConceptMap_UnmappedSub()
+
+                        if tmp.mode:
+                            the_unmapped.set_mode(
+                                ConceptMapGroupUnmappedModeSub(value=tmp.mode)
+                            )
+
+                        if tmp.code:
+                            the_unmapped.set_code(codeSub(value=tmp.code))
+
+                        if tmp.display:
+                            the_unmapped.set_display(stringSub(value=tmp.display))
+
+                        the_group.set_unmapped(the_unmapped)
+
                 if tmp := one_group.element:
                     element_list = tmp
                     for one_element in element_list:
@@ -288,10 +454,29 @@ class ConceptMap(supermod.ConceptMap, pcam.PropCsvAndMaster):
                                     the_target.set_display(stringSub(value=tmp))
 
                                 if tmp := one_target.equivalence:
-                                    the_target.set_equivalence(ConceptMapEquivalenceSub(value=tmp.value))
+                                    the_target.set_equivalence(
+                                        ConceptMapEquivalenceSub(value=tmp)
+                                    )
 
                                 if tmp := one_target.comment:
                                     the_target.set_comment(stringSub(value=tmp))
+
+                                if tmp := one_target.dependsOn:
+                                    depends_on_list = tmp
+                                    for one_depends_on in depends_on_list:
+                                        the_depends_on = ConceptMap_DependsOnSub()
+
+                                        if tmp := one_depends_on.property:
+                                            the_depends_on.set_property(
+                                                uriSub(value=tmp)
+                                            )
+
+                                        if tmp := one_depends_on.value:
+                                            the_depends_on.set_value(
+                                                stringSub(value=tmp)
+                                            )
+
+                                        the_target.add_dependsOn(the_depends_on)
 
                                 the_element.add_target(the_target)
 

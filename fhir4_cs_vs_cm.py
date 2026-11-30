@@ -135,20 +135,23 @@ def get_identifier(self):
     """
     identifier_list = self.get_identifier()
     the_identifier_list = []
-    for one_identifier in identifier_list:
-        # NOT SUPPORTED one_identifier.get_use()
 
-        # NOT SUPPORTED one_identifier.get_type()
+    # A resource without identifiers may return None instead of an empty list.
+    if identifier_list:
+        for one_identifier in identifier_list:
+            # NOT SUPPORTED one_identifier.get_use()
 
-        # NOT SUPPORTED one_identifier.get_system()
+            # NOT SUPPORTED one_identifier.get_type()
 
-        # TODO same for FSH
-        if (tmp := one_identifier.get_value()) and 'urn:oid:' in tmp.get_value():
-            the_identifier_list.append(tmp.get_value().replace('urn:oid:', ''))
+            # NOT SUPPORTED one_identifier.get_system()
 
-        # NOT SUPPORTED one_identifier.get_period()
+            # TODO same for FSH
+            if (tmp := one_identifier.get_value()) and 'urn:oid:' in tmp.get_value():
+                the_identifier_list.append(tmp.get_value().replace('urn:oid:', ''))
 
-        # NOT SUPPORTED one_identifier.get_assigner()
+            # NOT SUPPORTED one_identifier.get_period()
+
+            # NOT SUPPORTED one_identifier.get_assigner()
 
     return the_identifier_list
 
@@ -773,6 +776,8 @@ class FHIR4CsVsCm:
             f4cs.CodeSystem.exporto(input, outfile)
         elif resource == 'ValueSet':
             f4vs.ValueSet.exporto(input, outfile)
+        elif resource == 'ConceptMap':
+            f4cm.ConceptMap.exporto(input, outfile)
 
 class FHIR4CsVsCmJson():
     """Class serves as entrypoint for properly parsing and writing
@@ -807,3 +812,6 @@ class FHIR4CsVsCmJson():
             f4cs.CodeSystem.exporto(input, outfile, json=True)
         elif resource == 'ValueSet':
             f4vs.ValueSet.exporto(input, outfile, json=True)
+        elif resource == 'ConceptMap':
+            f4cm.ConceptMap.exporto(input, outfile, json=True)
+        

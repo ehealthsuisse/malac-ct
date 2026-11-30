@@ -214,7 +214,7 @@ class PropCsvAndMaster():
                             self.targetcanonical = metaList[1][i].strip()
                         if metaObj.startswith('unmapped.') and metaList[1][i].strip():
                             if self.unmapped is None:
-                                self.unmapped = CMUnmapped()
+                                self.unmapped = CMGroup.CMUnmapped()
                             unmapped_key = metaObj.split('.', 1)[1]
                             if unmapped_key == 'mode':
                                 self.unmapped.mode = metaList[1][i].strip()
@@ -343,6 +343,10 @@ class PropCsvAndMaster():
                         
                         self.concept.append(tempConcept)
 
+                    # Close the spreadCT data CSV to allow deleting the temporary file on Windows.
+                    if file_style is FileStyle.spreadCT:
+                        csvfile.close()
+
                     # fill members of parents
                     if self.resource == self.resource.ValueSet:
 
@@ -424,60 +428,52 @@ class PropCsvAndMaster():
                     path_duplicates[key] = concept.code
 
     def parse_concept_map_data_row(self, heading_list, row, row_number):
-        expected_base_headers = [
+        required_headers = [
             "group.source",
             "group.target",
             "element.code",
-            "element.display",
             "target.equivalence / target.relationship",
             "target.code",
+        ]
+
+        for required_header in required_headers:
+            if required_header not in heading_list:
+                import sys
+                sys.exit(
+                    "Invalid ConceptMap data header in sheet 'data', row 1. "
+                    "Missing required column: '"
+                    + required_header
+                    + "'."
+                )
+
+        optional_headers = [
+            "element.display",
             "target.display",
             "target.comment",
         ]
 
-        if len(heading_list) < len(expected_base_headers) or heading_list[:len(expected_base_headers)] != expected_base_headers:
+        for optional_header in optional_headers:
+            if heading_list.count(optional_header) > 1:
+                import sys
+                sys.exit(
+                    "Invalid ConceptMap data header in sheet 'data', row 1. "
+                    "Duplicate column: '"
+                    + optional_header
+                    + "'."
+                )
+
+        if heading_list.count("target.property") > 1:
             import sys
             sys.exit(
                 "Invalid ConceptMap data header in sheet 'data', row 1. "
-                "Expected the fixed columns: "
-                + ", ".join(expected_base_headers)
-                + "."
+                "Duplicate column: 'target.property'."
             )
 
-        property_pair_count = 0
-        depends_on_pair_count = 0
-        header_index = len(expected_base_headers)
-
-        while header_index < len(heading_list) and heading_list[header_index] == "target.property.code":
-            if header_index + 1 >= len(heading_list) or heading_list[header_index + 1] != "target.property.valueString":
-                import sys
-                sys.exit(
-                    "Invalid ConceptMap data header in sheet 'data', row 1, column "
-                    + str(header_index + 1)
-                    + ": 'target.property.code' must be followed by 'target.property.valueString'."
-                )
-            property_pair_count += 1
-            header_index += 2
-
-        while header_index < len(heading_list) and heading_list[header_index] == "target.dependsOn.property":
-            if header_index + 1 >= len(heading_list) or heading_list[header_index + 1] != "target.dependsOn.value":
-                import sys
-                sys.exit(
-                    "Invalid ConceptMap data header in sheet 'data', row 1, column "
-                    + str(header_index + 1)
-                    + ": 'target.dependsOn.property' must be followed by 'target.dependsOn.value'."
-                )
-            depends_on_pair_count += 1
-            header_index += 2
-
-        if header_index != len(heading_list):
+        if heading_list.count("target.dependsOn") > 1:
             import sys
             sys.exit(
-                "Invalid ConceptMap data header in sheet 'data', row 1, column "
-                + str(header_index + 1)
-                + ": unexpected header '"
-                + str(heading_list[header_index])
-                + "'."
+                "Invalid ConceptMap data header in sheet 'data', row 1. "
+                "Duplicate column: 'target.dependsOn'."
             )
 
         padded_row = list(row) + [""] * (len(heading_list) - len(row))
@@ -487,8 +483,11 @@ class PropCsvAndMaster():
         if not any(values):
             return
 
-        group_source = values[0]
-        group_target = values[1]
+        def get_value(header_name):
+            return values[heading_list.index(header_name)]
+
+        group_source = get_value("group.source")
+        group_target = get_value("group.target")
 
         if group_source or group_target:
             self.cm_current_group = CMGroup()
@@ -506,13 +505,23 @@ class PropCsvAndMaster():
                 + " must begin with a value in 'group.source' and/or 'group.target'."
             )
 
-        element_code = values[2]
-        element_display = values[3]
-        target_values = values[4:8]
-        has_target = any(target_values)
+        element_code = get_value("element.code")
+        element_display = get_value("element.display") if "element.display" in heading_list else ""
+
+        target_equivalence = get_value("target.equivalence / target.relationship")
+        target_code = get_value("target.code")
+        target_display = get_value("target.display") if "target.display" in heading_list else ""
+        target_comment = get_value("target.comment") if "target.comment" in heading_list else ""
+
+        has_target = any([
+            target_equivalence,
+            target_code,
+            target_display,
+            target_comment,
+        ])
 
         if element_code:
-            self.cm_current_element = CMElement()
+            self.cm_current_element = CMGroup.CMElement()
             self.cm_current_element.code = element_code
             if element_display:
                 self.cm_current_element.display = element_display
@@ -522,7 +531,9 @@ class PropCsvAndMaster():
             sys.exit(
                 "Invalid ConceptMap data in sheet 'data', row "
                 + str(row_number)
-                + ", column 4: 'element.display' requires 'element.code'."
+                + ", column "
+                + str(heading_list.index("element.display") + 1)
+                + ": 'element.display' requires 'element.code'."
             )
         elif has_target and self.cm_current_element is None:
             import sys
@@ -533,80 +544,77 @@ class PropCsvAndMaster():
             )
 
         if has_target:
-            target = CMTarget()
-            equivalence = values[4]
+            target = CMGroup.CMElement.CMTarget()
 
-            if equivalence:
-                if equivalence not in CMTarget.equivalence_values:
+            if target_equivalence:
+                if target_equivalence not in CMGroup.CMElement.CMTarget.equivalence_values:
                     import sys
                     sys.exit(
                         "Invalid ConceptMap equivalence in sheet 'data', row "
                         + str(row_number)
-                        + ", column 5: '"
-                        + equivalence
+                        + ", column "
+                        + str(heading_list.index("target.equivalence / target.relationship") + 1)
+                        + ": '"
+                        + target_equivalence
                         + "'. Expected one of: "
-                        + ", ".join(CMTarget.equivalence_values)
+                        + ", ".join(CMGroup.CMElement.CMTarget.equivalence_values)
                         + "."
                     )
-                target.equivalence = equivalence
+                target.equivalence = target_equivalence
 
-            if values[5]:
-                target.code = values[5]
-            if values[6]:
-                target.display = values[6]
-            if values[7]:
-                target.comment = values[7]
+            if target_code:
+                target.code = target_code
+            if target_display:
+                target.display = target_display
+            if target_comment:
+                target.comment = target_comment
 
-            for property_pair_index in range(property_pair_count):
-                property_code_index = 8 + property_pair_index * 2
-                property_value_index = property_code_index + 1
-                property_code = values[property_code_index]
-                property_value = values[property_value_index]
+            if "target.property" in heading_list:
+                target_property_cell = get_value("target.property")
 
-                if property_code or property_value:
-                    if not property_code or not property_value:
-                        import sys
-                        sys.exit(
-                            "Incomplete ConceptMap target property in sheet 'data', row "
-                            + str(row_number)
-                            + ", columns "
-                            + str(property_code_index + 1)
-                            + " and "
-                            + str(property_value_index + 1)
-                            + ": 'target.property.code' and 'target.property.valueString' must be provided together."
-                        )
-                    target_property = CMTargetProperty()
-                    target_property.code = property_code
-                    target_property.valueString = property_value
-                    target.property.append(target_property)
+                if target_property_cell:
+                    for target_property_entry in target_property_cell.split(";;"):
+                        property_parts = target_property_entry.split("|", 1)
 
-            depends_on_base_index = 8 + property_pair_count * 2
+                        if len(property_parts) != 2 or not property_parts[0] or not property_parts[1]:
+                            import sys
+                            sys.exit(
+                                "Invalid ConceptMap target property in sheet 'data', row "
+                                + str(row_number)
+                                + ", column "
+                                + str(heading_list.index("target.property") + 1)
+                                + ": expected 'code|valueString'; multiple entries must be separated by ';;'."
+                            )
 
-            for depends_on_pair_index in range(depends_on_pair_count):
-                depends_on_property_index = depends_on_base_index + depends_on_pair_index * 2
-                depends_on_value_index = depends_on_property_index + 1
-                depends_on_property = values[depends_on_property_index]
-                depends_on_value = values[depends_on_value_index]
+                        target_property = CMGroup.CMElement.CMTarget.CMTargetProperty()
+                        target_property.code = property_parts[0]
+                        target_property.valueString = property_parts[1]
+                        target.property.append(target_property)
 
-                if depends_on_property or depends_on_value:
-                    if not depends_on_property or not depends_on_value:
-                        import sys
-                        sys.exit(
-                            "Incomplete ConceptMap target dependsOn in sheet 'data', row "
-                            + str(row_number)
-                            + ", columns "
-                            + str(depends_on_property_index + 1)
-                            + " and "
-                            + str(depends_on_value_index + 1)
-                            + ": 'target.dependsOn.property' and 'target.dependsOn.value' must be provided together."
-                        )
-                    target_depends_on = CMTargetDependsOn()
-                    target_depends_on.property = depends_on_property
-                    target_depends_on.value = depends_on_value
-                    target.dependsOn.append(target_depends_on)
+            if "target.dependsOn" in heading_list:
+                target_depends_on_cell = get_value("target.dependsOn")
+
+                if target_depends_on_cell:
+                    for target_depends_on_entry in target_depends_on_cell.split(";;"):
+                        depends_on_parts = target_depends_on_entry.split("|", 1)
+
+                        if len(depends_on_parts) != 2 or not depends_on_parts[0] or not depends_on_parts[1]:
+                            import sys
+                            sys.exit(
+                                "Invalid ConceptMap target dependsOn in sheet 'data', row "
+                                + str(row_number)
+                                + ", column "
+                                + str(heading_list.index("target.dependsOn") + 1)
+                                + ": expected 'property|value'; multiple entries must be separated by ';;'."
+                            )
+
+                        target_depends_on = CMGroup.CMElement.CMTarget.CMTargetDependsOn()
+                        target_depends_on.property = depends_on_parts[0]
+                        target_depends_on.value = depends_on_parts[1]
+                        target.dependsOn.append(target_depends_on)
 
             self.cm_current_element.target.append(target)
-
+       
     # check metadata compliance for shareable profiles
     def ensure_shareable_profile_compliance(self):
         canonical_shareable_profile = None
@@ -1084,6 +1092,14 @@ class PropCsvAndMaster():
         if tmp := self.get_property():
             for oneProperty in tmp:
                 csv_meta.append(("property",str(oneProperty)))
+        # CM specific fields
+        if tmp := self.get_sourcecanonical(): csv_meta.append(("sourceCanonical",tmp))
+        if tmp := self.get_targetcanonical(): csv_meta.append(("targetCanonical",tmp))
+        if tmp := self.get_unmapped():
+            if tmp.mode: csv_meta.append(("unmapped.mode",tmp.mode))
+            if tmp.code: csv_meta.append(("unmapped.code",tmp.code))
+            if tmp.display: csv_meta.append(("unmapped.display",tmp.display))
+            if tmp.relationship: csv_meta.append(("unmapped.relationship",tmp.relationship))
         # end list of metaelements
 
         csv_header = []
@@ -1406,6 +1422,109 @@ class PropCsvAndMaster():
                     csv_line.append(tmp)
 
             csv_list.append(csv_line)
+
+        if self.get_resource() == "ConceptMap":
+            has_element_display = False
+            has_target_display = False
+            has_target_comment = False
+
+            for one_group in self.get_group():
+                for one_element in one_group.element:
+                    if one_element.display:
+                        has_element_display = True
+
+                    for one_target in one_element.target:
+                        if one_target.display:
+                            has_target_display = True
+                        if one_target.comment:
+                            has_target_comment = True
+
+            has_target_property = False
+            has_target_depends_on = False
+
+            for one_group in self.get_group():
+                for one_element in one_group.element:
+                    for one_target in one_element.target:
+                        if one_target.property:
+                            has_target_property = True
+                        if one_target.dependsOn:
+                            has_target_depends_on = True
+
+            csv_header.extend([
+                "group.source",
+                "group.target",
+                "element.code",
+            ])
+
+            if has_element_display:
+                csv_header.append("element.display")
+
+            csv_header.append("target.equivalence / target.relationship")
+            csv_header.append("target.code")
+
+            if has_target_display:
+                csv_header.append("target.display")
+
+            if has_target_comment:
+                csv_header.append("target.comment")
+
+            if has_target_property:
+                csv_header.append("target.property")
+
+            if has_target_depends_on:
+                csv_header.append("target.dependsOn")
+
+            for one_group in self.get_group():
+                group_written = False
+
+                for one_element in one_group.element:
+                    element_written = False
+
+                    for one_target in one_element.target:
+                        csv_line = []
+
+                        if not group_written:
+                            csv_line.append(one_group.source or "")
+                            csv_line.append(one_group.target or "")
+                            group_written = True
+                        else:
+                            csv_line.append("")
+                            csv_line.append("")
+
+                        csv_line.append(one_element.code or "")
+
+                        if has_element_display:
+                            if not element_written:
+                                csv_line.append(one_element.display or "")
+                            else:
+                                csv_line.append("")
+
+                        csv_line.append(one_target.equivalence or "")
+                        csv_line.append(one_target.code or "")
+
+                        if has_target_display:
+                            csv_line.append(one_target.display or "")
+
+                        if has_target_comment:
+                            csv_line.append(one_target.comment or "")
+
+                        if has_target_property:
+                            csv_line.append(
+                                ";;".join(
+                                    one_target_property.code + "|" + (one_target_property.valueString or "")
+                                    for one_target_property in one_target.property
+                                )
+                            )
+
+                        if has_target_depends_on:
+                            csv_line.append(
+                                ";;".join(
+                                    one_target_depends_on.property + "|" + (one_target_depends_on.value or "")
+                                    for one_target_depends_on in one_target.dependsOn
+                                )
+                            )
+
+                        csv_list.append(csv_line)
 
         csv_list.insert(0,csv_header)
 
@@ -1889,124 +2008,124 @@ class CMGroup():
         return self.unmapped if hasattr(self, "unmapped") else None
 
 
-class CMElement():
-    def __init__(self):
-        self.code = None
-        self.display = None
-        self.target = []
+    class CMElement():
+        def __init__(self):
+            self.code = None
+            self.display = None
+            self.target = []
 
-    @trim_output
-    def get_code(self):
-        return self.code if hasattr(self, "code") else None
+        @trim_output
+        def get_code(self):
+            return self.code if hasattr(self, "code") else None
 
-    @trim_output
-    def get_display(self):
-        return self.display if hasattr(self, "display") else None
+        @trim_output
+        def get_display(self):
+            return self.display if hasattr(self, "display") else None
 
-    @trim_output
-    def get_target(self):
-        return self.target if hasattr(self, "target") else None
-
-
-class CMTarget():
-    # The R4 equivalence is read from the spreadsheet column
-    # "target.equivalence / target.relationship".
-    equivalence_values = (
-        "relatedto",
-        "equivalent",
-        "equal",
-        "wider",
-        "subsumes",
-        "narrower",
-        "specializes",
-        "inexact",
-        "unmatched",
-        "disjoint",
-    )
-
-    def __init__(self):
-        self.equivalence = None
-        self.code = None
-        self.display = None
-        self.comment = None
-        self.property = []
-        self.dependsOn = []
-
-    @trim_output
-    def get_equivalence(self):
-        return self.equivalence if hasattr(self, "equivalence") else None
-
-    @trim_output
-    def get_code(self):
-        return self.code if hasattr(self, "code") else None
-
-    @trim_output
-    def get_display(self):
-        return self.display if hasattr(self, "display") else None
-
-    @trim_output
-    def get_comment(self):
-        return self.comment if hasattr(self, "comment") else None
-
-    @trim_output
-    def get_property(self):
-        return self.property if hasattr(self, "property") else None
-
-    @trim_output
-    def get_dependsOn(self):
-        return self.dependsOn if hasattr(self, "dependsOn") else None
+        @trim_output
+        def get_target(self):
+            return self.target if hasattr(self, "target") else None
 
 
-class CMTargetProperty():
-    def __init__(self):
-        self.code = None
-        self.valueString = None
+        class CMTarget():
+            # The R4 equivalence is read from the spreadsheet column
+            # "target.equivalence / target.relationship".
+            equivalence_values = (
+                "relatedto",
+                "equivalent",
+                "equal",
+                "wider",
+                "subsumes",
+                "narrower",
+                "specializes",
+                "inexact",
+                "unmatched",
+                "disjoint",
+            )
 
-    @trim_output
-    def get_code(self):
-        return self.code if hasattr(self, "code") else None
+            def __init__(self):
+                self.equivalence = None
+                self.code = None
+                self.display = None
+                self.comment = None
+                self.property = []
+                self.dependsOn = []
 
-    @trim_output
-    def get_valueString(self):
-        return self.valueString if hasattr(self, "valueString") else None
+            @trim_output
+            def get_equivalence(self):
+                return self.equivalence if hasattr(self, "equivalence") else None
+
+            @trim_output
+            def get_code(self):
+                return self.code if hasattr(self, "code") else None
+
+            @trim_output
+            def get_display(self):
+                return self.display if hasattr(self, "display") else None
+
+            @trim_output
+            def get_comment(self):
+                return self.comment if hasattr(self, "comment") else None
+
+            @trim_output
+            def get_property(self):
+                return self.property if hasattr(self, "property") else None
+
+            @trim_output
+            def get_dependsOn(self):
+                return self.dependsOn if hasattr(self, "dependsOn") else None
 
 
-class CMTargetDependsOn():
-    def __init__(self):
-        self.property = None
-        self.value = None
+            class CMTargetProperty():
+                def __init__(self):
+                    self.code = None
+                    self.valueString = None
 
-    @trim_output
-    def get_property(self):
-        return self.property if hasattr(self, "property") else None
+                @trim_output
+                def get_code(self):
+                    return self.code if hasattr(self, "code") else None
 
-    @trim_output
-    def get_value(self):
-        return self.value if hasattr(self, "value") else None
+                @trim_output
+                def get_valueString(self):
+                    return self.valueString if hasattr(self, "valueString") else None
 
 
-class CMUnmapped():
-    def __init__(self):
-        self.mode = None
-        self.code = None
-        self.display = None
-        self.relationship = None
+            class CMTargetDependsOn():
+                def __init__(self):
+                    self.property = None
+                    self.value = None
 
-    @trim_output
-    def get_mode(self):
-        return self.mode if hasattr(self, "mode") else None
+                @trim_output
+                def get_property(self):
+                    return self.property if hasattr(self, "property") else None
 
-    @trim_output
-    def get_code(self):
-        return self.code if hasattr(self, "code") else None
+                @trim_output
+                def get_value(self):
+                    return self.value if hasattr(self, "value") else None
 
-    @trim_output
-    def get_display(self):
-        return self.display if hasattr(self, "display") else None
 
-    @trim_output
-    def get_relationship(self):
-        return self.relationship if hasattr(self, "relationship") else None
+    class CMUnmapped():
+        def __init__(self):
+            self.mode = None
+            self.code = None
+            self.display = None
+            self.relationship = None
+
+        @trim_output
+        def get_mode(self):
+            return self.mode if hasattr(self, "mode") else None
+
+        @trim_output
+        def get_code(self):
+            return self.code if hasattr(self, "code") else None
+
+        @trim_output
+        def get_display(self):
+            return self.display if hasattr(self, "display") else None
+
+        @trim_output
+        def get_relationship(self):
+            return self.relationship if hasattr(self, "relationship") else None
 
 # upper case first character: https://stackoverflow.com/questions/3840843/how-to-downcase-the-first-character-of-a-string
 first_char_to_upper = lambda s: s[:1].upper() + s[1:] if s else ''
