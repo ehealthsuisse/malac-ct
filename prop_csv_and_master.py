@@ -182,18 +182,31 @@ class PropCsvAndMaster():
                         if metaObj.startswith('identifier'): self.identifier.append(metaList[1][i])
                         if 'date' == metaObj:
                             # FHIR dateTime (YYYY, YYYY-MM, YYYY-MM-DD or YYYY-MM-DDThh:mm:ss.sss+zz:zz), kept as given
-                            date_value = metaList[1][i].strip()
-                            if date_value:
-                                if not is_valid_fhir_datetime(date_value):
-                                    import sys
-                                    sys.exit(
-                                        "Invalid date format in sheet 'meta', cell B"
-                                        + str(i + 1)
-                                        + ": expected a FHIR dateTime (YYYY, YYYY-MM, YYYY-MM-DD or YYYY-MM-DDThh:mm:ss.sss+zz:zz), but found '"
-                                        + str(metaList[1][i])
-                                        + "'."
-                                    )
+                            date_value = metaList[1][i]
+
+                            # a real Excel date cell is read by pandas as a datetime, not as a string
+                            if hasattr(date_value, "isoformat"):
+                                import datetime
+                                if isinstance(date_value, datetime.datetime):
+                                    if date_value.tzinfo is not None:
+                                        date_value = date_value.isoformat()
+                                    else:
+                                        date_value = date_value.isoformat() + "Z"
+                                else:
+                                    date_value = date_value.isoformat()
+
                                 self.date = date_value
+                            elif date_value and not is_valid_fhir_datetime(str(date_value).strip()):
+                                import sys
+                                sys.exit(
+                                    "Invalid date format in sheet 'meta', cell B"
+                                    + str(i + 1)
+                                    + ": expected a FHIR dateTime (YYYY, YYYY-MM, YYYY-MM-DD or YYYY-MM-DDThh:mm:ss.sss+zz:zz), but found '"
+                                    + str(date_value)
+                                    + "'."
+                                )
+                            elif date_value:
+                                self.date = str(date_value).strip()
                         if 'experimental' == metaObj: self.experimental = metaList[1][i].strip().lower() == "true"
                         if 'publisher' == metaObj: self.publisher = metaList[1][i]
                         if metaObj.startswith('contact'):
