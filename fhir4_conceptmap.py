@@ -32,6 +32,195 @@ import fhir4_conceptmap_super as supermod
 import prop_csv_and_master as pcam
 import fhir4_cs_vs_cm as f4csvscm
 
+import ext
+
+# Cross-version extensions (hl7.fhir.uv.xver-r5.r4) used to carry R5-only elements in R4
+CM_XVER_PROPERTY_URL = ext.ConceptMapProperty.extension_canonical
+CM_XVER_TARGET_PROPERTY_URL = ext.ConceptMapTargetProperty.extension_canonical
+CM_XVER_UNMAPPED_RELATIONSHIP_URL = ext.ConceptMapUnmappedRelationship.extension_canonical
+
+def cm_build_property_declaration_extension(property_code, property_type, property_uri=None, property_description=None):
+    """Build the xver extension that declares a ConceptMap.property (code, uri, description, type)."""
+    the_code_extension = ExtensionSub(url="code")
+    the_code_extension.set_valueCode(codeSub(value=property_code))
+
+    the_type_extension = ExtensionSub(url="type")
+    the_type_extension.set_valueCode(codeSub(value=property_type))
+
+    the_property_extension = ExtensionSub(url=CM_XVER_PROPERTY_URL)
+    the_property_extension.add_extension(the_code_extension)
+
+    if property_uri:
+        the_uri_extension = ExtensionSub(url="uri")
+        the_uri_extension.set_valueUri(uriSub(value=property_uri))
+        the_property_extension.add_extension(the_uri_extension)
+
+    if property_description:
+        the_description_extension = ExtensionSub(url="description")
+        the_description_extension.set_valueString(stringSub(value=property_description))
+        the_property_extension.add_extension(the_description_extension)
+
+    the_property_extension.add_extension(the_type_extension)
+    return the_property_extension
+
+
+def cm_parse_property_declaration_extension(one_extension):
+    """Transform the xver ConceptMap.property extension into a pcam.Property (None if incomplete)."""
+    property_code = None
+    property_uri = None
+    property_description = None
+    property_type = None
+
+    for one_sub_extension in one_extension.get_extension() or []:
+        sub_url = cm_get_extension_url(one_sub_extension)
+
+        if sub_url == "code":
+            if tmp := one_sub_extension.get_valueCode():
+                property_code = tmp.get_value()
+        elif sub_url == "uri":
+            if tmp := one_sub_extension.get_valueUri():
+                property_uri = tmp.get_value()
+        elif sub_url == "description":
+            if tmp := one_sub_extension.get_valueString():
+                property_description = tmp.get_value()
+        elif sub_url == "type":
+            if tmp := one_sub_extension.get_valueCode():
+                property_type = tmp.get_value()
+
+    if not property_code or not property_type:
+        return None
+
+    try:
+        the_type = pcam.PropertyCodeType(property_type)
+    except ValueError:
+        sys.exit(
+            "Invalid ConceptMap.property type '"
+            + str(property_type)
+            + "' for property '"
+            + str(property_code)
+            + "'."
+        )
+
+    return pcam.Property(code=property_code, uri=property_uri, description=property_description, type=the_type)
+
+def cm_get_extension_url(one_extension):
+    """Return the url of an extension as plain string."""
+    tmp = one_extension.get_url()
+    if tmp is not None and hasattr(tmp, "get_value"):
+        return tmp.get_value()
+    return tmp
+
+
+def cm_build_target_property_extension(target_property):
+    """Transform a pcam.CMTargetProperty into the xver extension for ConceptMap.group.element.target.property.
+
+    Structure: extension(url=...property)
+                 extension(url="code", valueCode)
+                 extension(url="value", value[x])
+    """
+    property_type = target_property.type
+    property_value = target_property.value
+
+    value_extension = ExtensionSub(url="value")
+
+    if property_type == "code":
+        value_extension.set_valueCode(codeSub(value=property_value))
+    elif property_type == "string":
+        value_extension.set_valueString(stringSub(value=property_value))
+    elif property_type == "boolean":
+        value_extension.set_valueBoolean(booleanSub(value=bool(property_value)))
+    elif property_type == "integer":
+        value_extension.set_valueInteger(integerSub(value=int(property_value)))
+    elif property_type == "decimal":
+        value_extension.set_valueDecimal(decimalSub(value=float(property_value)))
+    elif property_type == "dateTime":
+        value_extension.set_valueDateTime(dateTimeSub(value=property_value))
+    elif property_type == "Coding":
+        the_coding = CodingSub()
+        if property_value.codesystem:
+            the_coding.set_system(uriSub(value=property_value.codesystem))
+        if property_value.version:
+            the_coding.set_version(stringSub(value=property_value.version))
+        if property_value.code:
+            the_coding.set_code(codeSub(value=property_value.code))
+        if property_value.display:
+            the_coding.set_display(stringSub(value=property_value.display))
+        if property_value.userSelected:
+            the_coding.set_userSelected(
+                booleanSub(value=str(property_value.userSelected).strip().lower() == "true")
+            )
+        value_extension.set_valueCoding(the_coding)
+    else:
+        sys.exit(
+            "Unsupported ConceptMap target property type '"
+            + str(property_type)
+            + "' for property '"
+            + str(target_property.code)
+            + "'."
+        )
+
+    the_code_extension = ExtensionSub(url="code")
+    the_code_extension.set_valueCode(codeSub(value=target_property.code))
+
+    the_property_extension = ExtensionSub(url=CM_XVER_TARGET_PROPERTY_URL)
+    the_property_extension.add_extension(the_code_extension)
+    the_property_extension.add_extension(value_extension)
+    return the_property_extension
+
+
+def cm_parse_target_property_extension(one_extension):
+    """Transform the xver target.property extension into a pcam.CMTargetProperty (None if incomplete)."""
+    import decimal
+
+    property_code = None
+    property_type = None
+    property_value = None
+
+    for one_sub_extension in one_extension.get_extension() or []:
+        sub_url = cm_get_extension_url(one_sub_extension)
+
+        if sub_url == "code":
+            if tmp := one_sub_extension.get_valueCode():
+                property_code = tmp.get_value()
+
+        elif sub_url == "value":
+            if tmp := one_sub_extension.get_valueCode():
+                property_type, property_value = "code", tmp.get_value()
+            elif tmp := one_sub_extension.get_valueString():
+                property_type, property_value = "string", tmp.get_value()
+            elif tmp := one_sub_extension.get_valueBoolean():
+                raw_value = tmp.get_value()
+                property_type = "boolean"
+                property_value = raw_value if isinstance(raw_value, bool) else str(raw_value).strip().lower() == "true"
+            elif tmp := one_sub_extension.get_valueInteger():
+                property_type, property_value = "integer", int(tmp.get_value())
+            elif tmp := one_sub_extension.get_valueDecimal():
+                property_type, property_value = "decimal", decimal.Decimal(str(tmp.get_value()))
+            elif tmp := one_sub_extension.get_valueDateTime():
+                property_type, property_value = "dateTime", tmp.get_value()
+            elif tmp := one_sub_extension.get_valueCoding():
+                the_coding = pcam.Coding()
+                if tmp_part := tmp.get_system():
+                    the_coding.codesystem = tmp_part.get_value()
+                if tmp_part := tmp.get_version():
+                    the_coding.version = tmp_part.get_value()
+                if tmp_part := tmp.get_code():
+                    the_coding.code = tmp_part.get_value()
+                if tmp_part := tmp.get_display():
+                    the_coding.display = tmp_part.get_value()
+                if tmp_part := tmp.get_userSelected():
+                    the_coding.userSelected = str(tmp_part.get_value()).strip().lower()
+                property_type, property_value = "Coding", the_coding
+
+    if property_code is None or property_type is None:
+        return None
+
+    the_property = pcam.CMGroup.CMElement.CMTarget.CMTargetProperty()
+    the_property.code = property_code
+    the_property.type = property_type
+    the_property.value = property_value
+    return the_property
+
 def parsexml_(infile, parser=None, **kwargs):
     if parser is None:
         # Use the lxml ElementTree compatible parser so that, e.g.,
@@ -253,11 +442,18 @@ class ConceptMap(supermod.ConceptMap, pcam.PropCsvAndMaster):
 
     @pcam.trim_output
     def get_property(self):
-        """Return ConceptMap.property. Field from CodeSystem.
-
-        Required because some exporto() (e.g. in prop_csv_and_master.py) do not check if resource is a CodeSystem or ValueSet.
+        """Return ConceptMap.property (R5, read from the xver extension) as list of pcam.Property.
         """
-        return []
+        the_property_list = []
+
+        # super() is needed: the overridden get_extension() of this class returns None (not supported)
+        if tmp := super().get_extension():
+            for one_extension in tmp:
+                if cm_get_extension_url(one_extension) == CM_XVER_PROPERTY_URL:
+                    if the_property := cm_parse_property_declaration_extension(one_extension):
+                        the_property_list.append(the_property)
+
+        return the_property_list
 
     @pcam.trim_output
     def get_lockeddate(self):
@@ -328,9 +524,13 @@ class ConceptMap(supermod.ConceptMap, pcam.PropCsvAndMaster):
                     if tmp_display := tmp.get_display():
                         the_unmapped.display = tmp_display.get_value()
 
-                    # R4 ConceptMap.group.unmapped has no relationship element.
-                    # The spreadsheet-only relationship value is therefore not
-                    # read from FHIR R4 JSON.
+                    # R4 has no unmapped.relationship; it is carried by an xver modifierExtension
+                    if tmp_modifier_extensions := tmp.get_modifierExtension():
+                        for one_modifier_extension in tmp_modifier_extensions:
+                            if cm_get_extension_url(one_modifier_extension) == CM_XVER_UNMAPPED_RELATIONSHIP_URL:
+                                if tmp_relationship := one_modifier_extension.get_valueCode():
+                                    the_unmapped.relationship = tmp_relationship.get_value()
+
                     the_group.unmapped = the_unmapped
 
                 if tmp := one_group.get_element():
@@ -361,6 +561,12 @@ class ConceptMap(supermod.ConceptMap, pcam.PropCsvAndMaster):
                                 if tmp := one_target.get_comment():
                                     the_target.comment = tmp.get_value()
 
+                                if tmp := one_target.get_extension():
+                                    for one_extension in tmp:
+                                        if cm_get_extension_url(one_extension) == CM_XVER_TARGET_PROPERTY_URL:
+                                            if the_property := cm_parse_target_property_extension(one_extension):
+                                                the_target.property.append(the_property)
+
                                 if tmp := one_target.get_dependsOn():
                                     depends_on_list = tmp
                                     for one_depends_on in depends_on_list:
@@ -369,8 +575,14 @@ class ConceptMap(supermod.ConceptMap, pcam.PropCsvAndMaster):
                                         if tmp := one_depends_on.get_property():
                                             the_depends_on.property = tmp.get_value()
 
+                                        if tmp := one_depends_on.get_system():
+                                            the_depends_on.system = tmp.get_value()
+
                                         if tmp := one_depends_on.get_value():
                                             the_depends_on.value = tmp.get_value()
+
+                                        if tmp := one_depends_on.get_display():
+                                            the_depends_on.display = tmp.get_value()
 
                                         the_target.dependsOn.append(the_depends_on)
 
@@ -400,7 +612,41 @@ class ConceptMap(supermod.ConceptMap, pcam.PropCsvAndMaster):
         if tmp := self.get_targetcanonical():
             conceptmap.set_targetCanonical(canonicalSub(value=tmp))
 
-        if tmp := self.get_group():
+        # declare every used property (R5 ConceptMap.property) on the root by the xver extension:
+        # first the declared ones (meta), then the ones only used in targets, in order of first occurrence
+        cm_groups = self.get_group()
+
+        property_declarations = {}
+        for one_declared_property in self.get_property() or []:
+            property_declarations[one_declared_property.code] = (
+                one_declared_property.type.value,
+                one_declared_property.uri,
+                one_declared_property.description,
+            )
+
+        for one_group in cm_groups or []:
+            for one_element in one_group.element:
+                for one_target in one_element.target:
+                    for one_used_property in one_target.property:
+                        if one_used_property.code not in property_declarations:
+                            property_declarations[one_used_property.code] = (one_used_property.type, None, None)
+                        elif property_declarations[one_used_property.code][0] != one_used_property.type:
+                            sys.exit(
+                                "ConceptMap property '"
+                                + str(one_used_property.code)
+                                + "' is declared with type '"
+                                + str(property_declarations[one_used_property.code][0])
+                                + "' but used with type '"
+                                + str(one_used_property.type)
+                                + "'."
+                            )
+
+        for declared_code, (declared_type, declared_uri, declared_description) in property_declarations.items():
+            conceptmap.add_extension(
+                cm_build_property_declaration_extension(declared_code, declared_type, declared_uri, declared_description)
+            )
+
+        if tmp := cm_groups:
             group_list = tmp
             for one_group in group_list:
                 the_group = ConceptMap_GroupSub()
@@ -412,10 +658,7 @@ class ConceptMap(supermod.ConceptMap, pcam.PropCsvAndMaster):
                     the_group.set_target(uriSub(value=tmp))
 
                 if tmp := one_group.unmapped:
-                    # R4 has no ConceptMap.group.unmapped.relationship element.
-                    # Therefore, the spreadsheet-only relationship value is not
-                    # exported to R4 JSON.
-                    if tmp.mode or tmp.code or tmp.display:
+                    if tmp.mode or tmp.code or tmp.display or tmp.relationship:
                         the_unmapped = ConceptMap_UnmappedSub()
 
                         if tmp.mode:
@@ -428,6 +671,21 @@ class ConceptMap(supermod.ConceptMap, pcam.PropCsvAndMaster):
 
                         if tmp.display:
                             the_unmapped.set_display(stringSub(value=tmp.display))
+
+                        # R4 has no unmapped.relationship: write it as xver modifierExtension.
+                        # Only R4 ConceptMapEquivalence codes are accepted.
+                        if tmp.relationship:
+                            if tmp.relationship not in pcam.CMGroup.CMElement.CMTarget.equivalence_values:
+                                sys.exit(
+                                    "Invalid ConceptMap unmapped.relationship '"
+                                    + tmp.relationship
+                                    + "'. Expected one of: "
+                                    + ", ".join(pcam.CMGroup.CMElement.CMTarget.equivalence_values)
+                                    + "."
+                                )
+                            the_relationship_extension = ExtensionSub(url=CM_XVER_UNMAPPED_RELATIONSHIP_URL)
+                            the_relationship_extension.set_valueCode(codeSub(value=tmp.relationship))
+                            the_unmapped.add_modifierExtension(the_relationship_extension)
 
                         the_group.set_unmapped(the_unmapped)
 
@@ -461,6 +719,13 @@ class ConceptMap(supermod.ConceptMap, pcam.PropCsvAndMaster):
                                 if tmp := one_target.comment:
                                     the_target.set_comment(stringSub(value=tmp))
 
+                                # R5-only target.property is carried by an xver extension
+                                if tmp := one_target.property:
+                                    for one_property in tmp:
+                                        the_target.add_extension(
+                                            cm_build_target_property_extension(one_property)
+                                        )
+
                                 if tmp := one_target.dependsOn:
                                     depends_on_list = tmp
                                     for one_depends_on in depends_on_list:
@@ -471,8 +736,18 @@ class ConceptMap(supermod.ConceptMap, pcam.PropCsvAndMaster):
                                                 uriSub(value=tmp)
                                             )
 
+                                        if tmp := one_depends_on.system:
+                                            the_depends_on.set_system(
+                                                canonicalSub(value=tmp)
+                                            )
+
                                         if tmp := one_depends_on.value:
                                             the_depends_on.set_value(
+                                                stringSub(value=tmp)
+                                            )
+
+                                        if tmp := one_depends_on.display:
+                                            the_depends_on.set_display(
                                                 stringSub(value=tmp)
                                             )
 
@@ -492,7 +767,7 @@ class ConceptMap(supermod.ConceptMap, pcam.PropCsvAndMaster):
             import json
             json.dump(conceptmap.exportJson(), outfile, indent=2)
         else:
-            conceptmap.export(outfile=outfile, level=0, namespacedef_='xmlns="http://hl7.org/fhir"')
+            conceptmap.export(outfile=outfile, level=0, namespacedef_='xmlns=\"http://hl7.org/fhir\"')
 
 supermod.ConceptMap.subclass = ConceptMap
 # end class ConceptMap
