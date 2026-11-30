@@ -1,5 +1,5 @@
 import enum
-import time
+import re
 from unittest import skip
 from malac_ct import extensions_dict
 import ext
@@ -59,6 +59,26 @@ def trim_output(func):
                     for item in result]
         return result
     return wrapper
+
+# FHIR dateTime, see https://hl7.org/fhir/R4/datatypes.html#dateTime
+FHIR_DATETIME_REGEX = re.compile(
+    r'([0-9]([0-9]([0-9][1-9]|[1-9]0)|[1-9]00)|[1-9]000)'
+    r'(-(0[1-9]|1[0-2])(-(0[1-9]|[1-2][0-9]|3[0-1])'
+    r'(T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]+)?(Z|(\+|-)((0[0-9]|1[0-3]):[0-5][0-9]|14:00)))?)?)?'
+)
+
+def is_valid_fhir_datetime(value):
+    """Check a FHIR dateTime: YYYY, YYYY-MM, YYYY-MM-DD or YYYY-MM-DDThh:mm:ss(.sss)+zz:zz"""
+    if not FHIR_DATETIME_REGEX.fullmatch(value):
+        return False
+    # the regex does not know the number of days of a month, therefore a complete date is checked additionally
+    if len(value) >= 10:
+        import datetime
+        try:
+            datetime.date(int(value[0:4]), int(value[5:7]), int(value[8:10]))
+        except ValueError:
+            return False
+    return True
 
 class PropCsvAndMaster():
     # following are use only in malac-ct
@@ -161,18 +181,19 @@ class PropCsvAndMaster():
                         if 'modifierExtension' == metaObj: self.modifierextension = metaList[1][i]
                         if metaObj.startswith('identifier'): self.identifier.append(metaList[1][i])
                         if 'date' == metaObj:
-                            import datetime
-                            try:
-                                self.date = datetime.datetime.strptime(metaList[1][i][:10], '%Y-%m-%d').strftime('%Y-%m-%d')
-                            except ValueError:
-                                import sys
-                                sys.exit(
-                                    "Invalid date format in sheet 'meta', cell B"
-                                    + str(i + 1)
-                                    + ": expected ISO 8601 date format YYYY-MM-DD, but found '"
-                                    + str(metaList[1][i])
-                                    + "'."
-                                )
+                            # FHIR dateTime (YYYY, YYYY-MM, YYYY-MM-DD or YYYY-MM-DDThh:mm:ss.sss+zz:zz), kept as given
+                            date_value = metaList[1][i].strip()
+                            if date_value:
+                                if not is_valid_fhir_datetime(date_value):
+                                    import sys
+                                    sys.exit(
+                                        "Invalid date format in sheet 'meta', cell B"
+                                        + str(i + 1)
+                                        + ": expected a FHIR dateTime (YYYY, YYYY-MM, YYYY-MM-DD or YYYY-MM-DDThh:mm:ss.sss+zz:zz), but found '"
+                                        + str(metaList[1][i])
+                                        + "'."
+                                    )
+                                self.date = date_value
                         if 'experimental' == metaObj: self.experimental = metaList[1][i].strip().lower() == "true"
                         if 'publisher' == metaObj: self.publisher = metaList[1][i]
                         if metaObj.startswith('contact'):
@@ -213,17 +234,15 @@ class PropCsvAndMaster():
                         if 'targetCanonical' == metaObj and metaList[1][i].strip():
                             self.targetcanonical = metaList[1][i].strip()
                         if metaObj.startswith('unmapped.') and metaList[1][i].strip():
-                            if self.unmapped is None:
-                                self.unmapped = CMGroup.CMUnmapped()
-                            unmapped_key = metaObj.split('.', 1)[1]
-                            if unmapped_key == 'mode':
-                                self.unmapped.mode = metaList[1][i].strip()
-                            elif unmapped_key == 'code':
-                                self.unmapped.code = metaList[1][i].strip()
-                            elif unmapped_key == 'display':
-                                self.unmapped.display = metaList[1][i].strip()
-                            elif unmapped_key == 'relationship':
-                                self.unmapped.relationship = metaList[1][i].strip()
+                            import sys
+                            sys.exit(
+                                "Invalid key '"
+                                + metaObj
+                                + "' in sheet 'meta', cell A"
+                                + str(i + 1)
+                                + ": unmapped is not defined in the meta sheet, use the column 'unmapped' "
+                                "(mode|code|display|url) in sheet 'data' instead."
+                            )
 
                     # shareable profile compliance:
                     self.ensure_shareable_profile_compliance()
@@ -451,6 +470,7 @@ class PropCsvAndMaster():
             "element.display",
             "target.display",
             "target.comment",
+            "unmapped",
         ]
 
         for optional_header in optional_headers:
@@ -475,6 +495,7 @@ class PropCsvAndMaster():
             "target.comment",
             "target.property",
             "target.dependsOn",
+            "unmapped",
         }
 
         for column_index, header_name in enumerate(heading_list):
@@ -484,8 +505,8 @@ class PropCsvAndMaster():
                     + str(column_index + 1)
                     + ": unknown column '"
                     + header_name
-                    + "'. Use 'target.property' (code|value|type), one column per property code (easy property) "
-                    "or 'target.dependsOn' (property|system|value|display)."
+                    + "'. Use 'target.property' (code|value|type), one column per property code (easy property), "
+                    "'target.dependsOn' (property|system|value|display) or 'unmapped' (mode|code|display|url)."
                 )
 
         padded_row = list(row) + [""] * (len(heading_list) - len(row))
@@ -551,11 +572,11 @@ class PropCsvAndMaster():
                     exit_invalid_property(column_number, "'" + property_value + "' is not a valid decimal.")
 
             if property_type == "dateTime":
-                import datetime
-                try:
-                    datetime.datetime.fromisoformat(property_value)
-                except ValueError:
-                    exit_invalid_property(column_number, "'" + property_value + "' is not a valid ISO 8601 dateTime.")
+                if not is_valid_fhir_datetime(property_value):
+                    exit_invalid_property(
+                        column_number,
+                        "'" + property_value + "' is not a valid FHIR dateTime (YYYY, YYYY-MM, YYYY-MM-DD or YYYY-MM-DDThh:mm:ss.sss+zz:zz).",
+                    )
                 return property_value
 
             return property_value
@@ -576,6 +597,48 @@ class PropCsvAndMaster():
             target_property.type = property_type
             target_property.value = parse_target_property_value(property_value, property_type, column_number)
             return target_property
+
+        def parse_unmapped(unmapped_value, column_number):
+            """Parse 'mode|code|display|url' (exactly four parts, only mode is required)."""
+            def exit_invalid_unmapped(message):
+                sys.exit(
+                    "Invalid ConceptMap unmapped in sheet 'data', row "
+                    + str(row_number)
+                    + ", column "
+                    + str(column_number)
+                    + ": "
+                    + message
+                )
+
+            unmapped_parts = [one_part.strip() for one_part in unmapped_value.split("|")]
+
+            if len(unmapped_parts) != 4:
+                exit_invalid_unmapped("expected 'mode|code|display|url' with exactly four parts (only mode is required).")
+
+            unmapped_mode, unmapped_code, unmapped_display, unmapped_url = unmapped_parts
+
+            if unmapped_mode not in ("provided", "fixed", "other-map"):
+                exit_invalid_unmapped(
+                    "'"
+                    + unmapped_mode
+                    + "' is not a valid mode. Expected one of: provided, fixed, other-map."
+                )
+
+            if unmapped_mode == "fixed" and not unmapped_code:
+                exit_invalid_unmapped("mode 'fixed' requires a code.")
+
+            if unmapped_mode == "other-map" and not unmapped_url:
+                exit_invalid_unmapped("mode 'other-map' requires a url.")
+
+            the_unmapped = CMGroup.CMUnmapped()
+            the_unmapped.mode = unmapped_mode
+            if unmapped_code:
+                the_unmapped.code = unmapped_code
+            if unmapped_display:
+                the_unmapped.display = unmapped_display
+            if unmapped_url:
+                the_unmapped.url = unmapped_url
+            return the_unmapped
 
         group_source = get_value("group.source")
         group_target = get_value("group.target")
@@ -602,6 +665,21 @@ class PropCsvAndMaster():
         target_code = get_value("target.code")
         target_display = get_value("target.display") if "target.display" in heading_list else ""
         target_comment = get_value("target.comment") if "target.comment" in heading_list else ""
+
+        # unmapped belongs to the current group, the first one wins and a second one within the same group is an error
+        unmapped_cell = get_value("unmapped") if "unmapped" in heading_list else ""
+
+        if unmapped_cell:
+            unmapped_column_number = heading_list.index("unmapped") + 1
+            if self.cm_current_group.unmapped is not None:
+                sys.exit(
+                    "Invalid ConceptMap unmapped in sheet 'data', row "
+                    + str(row_number)
+                    + ", column "
+                    + str(unmapped_column_number)
+                    + ": the group already has an 'unmapped' definition, only one is allowed per group."
+                )
+            self.cm_current_group.unmapped = parse_unmapped(unmapped_cell, unmapped_column_number)
 
         target_property_cells = get_column_values("target.property")
         target_depends_on_cells = get_column_values("target.dependsOn")
@@ -740,7 +818,7 @@ class PropCsvAndMaster():
                     target.dependsOn.append(target_depends_on)
 
             self.cm_current_element.target.append(target)
-                   
+
     # check metadata compliance for shareable profiles
     def ensure_shareable_profile_compliance(self):
         canonical_shareable_profile = None
@@ -1221,11 +1299,6 @@ class PropCsvAndMaster():
         # CM specific fields
         if tmp := self.get_sourcecanonical(): csv_meta.append(("sourceCanonical",tmp))
         if tmp := self.get_targetcanonical(): csv_meta.append(("targetCanonical",tmp))
-        if tmp := self.get_unmapped():
-            if tmp.mode: csv_meta.append(("unmapped.mode",tmp.mode))
-            if tmp.code: csv_meta.append(("unmapped.code",tmp.code))
-            if tmp.display: csv_meta.append(("unmapped.display",tmp.display))
-            if tmp.relationship: csv_meta.append(("unmapped.relationship",tmp.relationship))
         # end list of metaelements
 
         csv_header = []
@@ -1241,14 +1314,19 @@ class PropCsvAndMaster():
                 self.parenting_by = ParentingBy.parentAndSystem
 
         if self.get_resource() == "ConceptMap":
+            import sys
             has_element_display = False
             has_target_display = False
             has_target_comment = False
+            has_unmapped = False
             max_target_depends_on_count = 0
             # property code -> maximum number of values within one target (insertion order = first occurrence)
             target_property_max_counts = {}
 
             for one_group in self.get_group():
+                if one_group.unmapped is not None:
+                    has_unmapped = True
+
                 for one_element in one_group.element:
                     if one_element.display:
                         has_element_display = True
@@ -1296,14 +1374,20 @@ class PropCsvAndMaster():
 
             csv_header.extend(["target.dependsOn"] * max_target_depends_on_count)
 
+            if has_unmapped:
+                csv_header.append("unmapped")
+
             for one_group in self.get_group():
                 group_written = False
 
-                for one_element in one_group.element:
+                # a group without elements or an element without targets is written as row with the available information only
+                for one_element in (one_group.element or [CMGroup.CMElement()]):
                     element_written = False
 
-                    for one_target in one_element.target:
+                    for one_target in (one_element.target or [CMGroup.CMElement.CMTarget()]):
                         csv_line = []
+
+                        is_first_row_of_group = not group_written
 
                         if not group_written:
                             csv_line.append(one_group.source or "")
@@ -1359,8 +1443,31 @@ class PropCsvAndMaster():
                             else:
                                 csv_line.append("")
 
+                        # unmapped is written once per group, in the first row of the group
+                        if has_unmapped:
+                            if is_first_row_of_group and one_group.unmapped is not None:
+                                if one_group.unmapped.relationship:
+                                    sys.exit(
+                                        "The ConceptMap group with source '"
+                                        + str(one_group.source)
+                                        + "' and target '"
+                                        + str(one_group.target)
+                                        + "' has an unmapped.relationship (R5 extension), which is not supported by spreadCT. "
+                                        "spreadCT supports only the R4 elements mode|code|display|url."
+                                    )
+                                csv_line.append(
+                                    "|".join([
+                                        one_group.unmapped.mode or "",
+                                        one_group.unmapped.code or "",
+                                        one_group.unmapped.display or "",
+                                        one_group.unmapped.url or "",
+                                    ])
+                                )
+                            else:
+                                csv_line.append("")
+
                         csv_list.append(csv_line)
-                        
+
         csv_list.insert(0,csv_header)
 
         if outfile.name.endswith('.csv'):
@@ -1979,6 +2086,8 @@ class CMGroup():
             self.mode = None
             self.code = None
             self.display = None
+            self.url = None
+            # only used when an R5 relationship is carried by the xver extension, not supported in spreadCT
             self.relationship = None
 
         @trim_output
@@ -1992,6 +2101,10 @@ class CMGroup():
         @trim_output
         def get_display(self):
             return self.display if hasattr(self, "display") else None
+
+        @trim_output
+        def get_url(self):
+            return self.url if hasattr(self, "url") else None
 
         @trim_output
         def get_relationship(self):

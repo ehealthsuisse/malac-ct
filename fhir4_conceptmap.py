@@ -524,6 +524,9 @@ class ConceptMap(supermod.ConceptMap, pcam.PropCsvAndMaster):
                     if tmp_display := tmp.get_display():
                         the_unmapped.display = tmp_display.get_value()
 
+                    if tmp_url := tmp.get_url():
+                        the_unmapped.url = tmp_url.get_value()
+
                     # R4 has no unmapped.relationship; it is carried by an xver modifierExtension
                     if tmp_modifier_extensions := tmp.get_modifierExtension():
                         for one_modifier_extension in tmp_modifier_extensions:
@@ -658,7 +661,7 @@ class ConceptMap(supermod.ConceptMap, pcam.PropCsvAndMaster):
                     the_group.set_target(uriSub(value=tmp))
 
                 if tmp := one_group.unmapped:
-                    if tmp.mode or tmp.code or tmp.display or tmp.relationship:
+                    if tmp.mode or tmp.code or tmp.display or tmp.url or tmp.relationship:
                         the_unmapped = ConceptMap_UnmappedSub()
 
                         if tmp.mode:
@@ -671,6 +674,9 @@ class ConceptMap(supermod.ConceptMap, pcam.PropCsvAndMaster):
 
                         if tmp.display:
                             the_unmapped.set_display(stringSub(value=tmp.display))
+
+                        if tmp.url:
+                            the_unmapped.set_url(canonicalSub(value=tmp.url))
 
                         # R4 has no unmapped.relationship: write it as xver modifierExtension.
                         # Only R4 ConceptMapEquivalence codes are accepted.

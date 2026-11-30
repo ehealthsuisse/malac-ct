@@ -26,6 +26,9 @@ listIClasses = listOClasses | {
     ".lkf.mdb":["ext_aut", "BMGLKF"]
     }
 
+# file endings that are supported for ConceptMaps, all other formats only support CodeSystems and ValueSets
+conceptMapSupportedClasses = [".1.propcsv.csv", ".1.propcsv.xlsx", ".1.spreadct.xlsx", ".4.fhir.xml", ".4.fhir.json"]
+
 # dictionary of extensions that may be activated by using the "-ext" parameter and specifying the corresponding canonical URL
 extensions_dict = {
     "http://hl7.at/fhir/HL7ATCoreProfiles/4.0.1/StructureDefinition/at-core-ext-valueset-systemoid":["ext_aut", "SystemOid"],
@@ -141,6 +144,11 @@ def main() -> None:
     # look at the name of the input file and load the classification,
     iClassValue,iClass = detectClassByEnding(args.input)
 
+    # ConceptMaps are only supported in a subset of the formats, see conceptMapSupportedClasses
+    isConceptMap = args.input.replace("\\", "/").rpartition("/")[2].startswith("ConceptMap-")
+    if isConceptMap and iClass not in conceptMapSupportedClasses:
+        sys.exit("A ConceptMap is only supported as input in the formats: " + ", ".join(conceptMapSupportedClasses) + ".")
+
     # management decision: no spreadct csvs
     # special handling of .data.1.spreadct.csv, check if *.meta.1.spreadct.csv exists
     #if iClass == ".data.1.spreadct.csv":
@@ -183,9 +191,14 @@ def main() -> None:
     # do the converting for every class known, or if fixed in output, once and break out the loop
     for oClass in listOClasses:
         if not args.input.endswith(oClass):
+            # without a fixed output, a ConceptMap is only converted into the supported formats
+            if isConceptMap and args.output == None and oClass not in conceptMapSupportedClasses:
+                continue
             oClassValue = listOClasses[oClass]
             if args.output != None: # overwrite output variables if there is an fixed output
                 oClassValue,oClass = detectClassByEnding(args.output)
+                if isConceptMap and oClass not in conceptMapSupportedClasses:
+                    sys.exit("A ConceptMap is only supported as output in the formats: " + ", ".join(conceptMapSupportedClasses) + ".")
             # does the same as 'from [modulename/iClass[0]] import [classname/iClass[1]] as outputClass]'
             oModule = __import__(oClassValue[0])
             outputClass = getattr(oModule, oClassValue[1])
