@@ -34,3 +34,25 @@ class ConceptOrder():
         the_extension.type = pcam.ExtensionType.integer
 
         the_element.extension.append(the_extension)
+
+class ConceptMapProperty():
+    """R5 ConceptMap.property carried in R4 by the xver extension on ConceptMap.
+
+    Not registered in extensions_dict, see ConceptMapTargetProperty.
+    """
+    extension_canonical = 'http://hl7.org/fhir/5.0/StructureDefinition/extension-ConceptMap.property'
+
+class ConceptMapTargetProperty():
+    """R5 ConceptMap.group.element.target.property carried in R4 by the xver extension.
+
+    Not registered in extensions_dict: it is a mandatory part of the ConceptMap spreadCT format,
+    not an optional extension that may be switched on with -ext.
+    """
+    extension_canonical = 'http://hl7.org/fhir/5.0/StructureDefinition/extension-ConceptMap.group.element.target.property'
+
+class ConceptMapUnmappedRelationship():
+    """R5 ConceptMap.group.unmapped.relationship carried in R4 by the xver modifierExtension.
+
+    Not registered in extensions_dict, see ConceptMapTargetProperty.
+    """
+    extension_canonical = 'http://hl7.org/fhir/5.0/StructureDefinition/extension-ConceptMap.group.unmapped.relationship'

@@ -1,5 +1,5 @@
 import enum
-import time
+import re
 from unittest import skip
 from malac_ct import extensions_dict
 import ext
@@ -60,6 +60,26 @@ def trim_output(func):
         return result
     return wrapper
 
+# FHIR dateTime, see https://hl7.org/fhir/R4/datatypes.html#dateTime
+FHIR_DATETIME_REGEX = re.compile(
+    r'([0-9]([0-9]([0-9][1-9]|[1-9]0)|[1-9]00)|[1-9]000)'
+    r'(-(0[1-9]|1[0-2])(-(0[1-9]|[1-2][0-9]|3[0-1])'
+    r'(T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)(\.[0-9]+)?(Z|(\+|-)((0[0-9]|1[0-3]):[0-5][0-9]|14:00)))?)?)?'
+)
+
+def is_valid_fhir_datetime(value):
+    """Check a FHIR dateTime: YYYY, YYYY-MM, YYYY-MM-DD or YYYY-MM-DDThh:mm:ss(.sss)+zz:zz"""
+    if not FHIR_DATETIME_REGEX.fullmatch(value):
+        return False
+    # the regex does not know the number of days of a month, therefore a complete date is checked additionally
+    if len(value) >= 10:
+        import datetime
+        try:
+            datetime.date(int(value[0:4]), int(value[5:7]), int(value[8:10]))
+        except ValueError:
+            return False
+    return True
+
 class PropCsvAndMaster():
     # following are use only in malac-ct
     parenting_by = None
@@ -91,6 +111,11 @@ class PropCsvAndMaster():
         self.purpose = None
         self.copyright = None
         self.concept = []
+        # following are used only in ConceptMaps
+        self.group = []
+        self.sourcecanonical = None
+        self.targetcanonical = None
+        self.unmapped = None
         # following are used only in ValueSets
         self.immutable = None
         self.lockeddate = None
@@ -156,8 +181,32 @@ class PropCsvAndMaster():
                         if 'modifierExtension' == metaObj: self.modifierextension = metaList[1][i]
                         if metaObj.startswith('identifier'): self.identifier.append(metaList[1][i])
                         if 'date' == metaObj:
-                            import datetime
-                            self.date = datetime.datetime.strptime(metaList[1][i][:10], '%Y-%m-%d').strftime('%Y-%m-%d')
+                            # FHIR dateTime (YYYY, YYYY-MM, YYYY-MM-DD or YYYY-MM-DDThh:mm:ss.sss+zz:zz), kept as given
+                            date_value = metaList[1][i]
+
+                            # a real Excel date cell is read by pandas as a datetime, not as a string
+                            if hasattr(date_value, "isoformat"):
+                                import datetime
+                                if isinstance(date_value, datetime.datetime):
+                                    if date_value.tzinfo is not None:
+                                        date_value = date_value.isoformat()
+                                    else:
+                                        date_value = date_value.isoformat() + "Z"
+                                else:
+                                    date_value = date_value.isoformat()
+
+                                self.date = date_value
+                            elif date_value and not is_valid_fhir_datetime(str(date_value).strip()):
+                                import sys
+                                sys.exit(
+                                    "Invalid date format in sheet 'meta', cell B"
+                                    + str(i + 1)
+                                    + ": expected a FHIR dateTime (YYYY, YYYY-MM, YYYY-MM-DD or YYYY-MM-DDThh:mm:ss.sss+zz:zz), but found '"
+                                    + str(date_value)
+                                    + "'."
+                                )
+                            elif date_value:
+                                self.date = str(date_value).strip()
                         if 'experimental' == metaObj: self.experimental = metaList[1][i].strip().lower() == "true"
                         if 'publisher' == metaObj: self.publisher = metaList[1][i]
                         if metaObj.startswith('contact'):
@@ -193,6 +242,20 @@ class PropCsvAndMaster():
                             tempProperty.description = propElements[2]
                             tempProperty.type = PropertyCodeType[propElements[3].lower()]
                             self.property.append(tempProperty)
+                        if 'sourceCanonical' == metaObj and metaList[1][i].strip():
+                            self.sourcecanonical = metaList[1][i].strip()
+                        if 'targetCanonical' == metaObj and metaList[1][i].strip():
+                            self.targetcanonical = metaList[1][i].strip()
+                        if metaObj.startswith('unmapped.') and metaList[1][i].strip():
+                            import sys
+                            sys.exit(
+                                "Invalid key '"
+                                + metaObj
+                                + "' in sheet 'meta', cell A"
+                                + str(i + 1)
+                                + ": unmapped is not defined in the meta sheet, use the column 'unmapped' "
+                                "(mode|code|display|url) in sheet 'data' instead."
+                            )
 
                     # shareable profile compliance:
                     self.ensure_shareable_profile_compliance()
@@ -206,7 +269,14 @@ class PropCsvAndMaster():
                     headingList = file.__next__()
 
                     #initializing the body/content
-                    for row in file:
+                    self.cm_current_group = None
+                    self.cm_current_element = None
+
+                    for row_number, row in enumerate(file, start=2):
+
+                        if self.resource == self.resource.ConceptMap:
+                            self.parse_concept_map_data_row(headingList, row, row_number)
+                            continue
 
                         if self.resource == self.resource.CodeSystem:
                             tempConcept = CSConcept()
@@ -305,6 +375,10 @@ class PropCsvAndMaster():
                         
                         self.concept.append(tempConcept)
 
+                    # Close the spreadCT data CSV to allow deleting the temporary file on Windows.
+                    if file_style is FileStyle.spreadCT:
+                        csvfile.close()
+
                     # fill members of parents
                     if self.resource == self.resource.ValueSet:
 
@@ -352,17 +426,21 @@ class PropCsvAndMaster():
                         for one_concept in self.concept:
                             self.add_children_to_CS_concept(concept_dict, one_concept)
                     # check concept length for shareable profile compliance
-                    if self.concept is None or len(self.concept) == 0:
+                    if self.resource != Resource.ConceptMap and (self.concept is None or len(self.concept) == 0):
                         raise ShareableCSVSError("concept")
             except UnicodeDecodeError:
                 print(" (because of some DecodeError, this terminology will be read again in utf-8 instead of cp1252)")
                 return PropCsvAndMaster.__init__(self, inFile, encoding='utf-8')
-        if self.parenting_by == ParentingBy.conceptOrder:
+        if self.resource == Resource.ConceptMap:
+            pass
+        elif self.parenting_by == ParentingBy.conceptOrder:
             self.check_duplicate_codes_per_parent("parentByConceptOrder")
         else:
             self.check_duplicate_codes_per_parent()
 
     def check_duplicate_codes_per_parent(self, check_parent_by="parent"):
+        if self.resource == Resource.ConceptMap:
+            return
         if self.resource == self.resource.CodeSystem:
             seen_codes = set()
             duplicates = set()
@@ -381,14 +459,387 @@ class PropCsvAndMaster():
                 else:
                     path_duplicates[key] = concept.code
 
+    def parse_concept_map_data_row(self, heading_list, row, row_number):
+        import sys
+
+        required_headers = [
+            "group.source",
+            "group.target",
+            "element.code",
+            "target.equivalence / target.relationship",
+            "target.code",
+        ]
+
+        for required_header in required_headers:
+            if required_header not in heading_list:
+                sys.exit(
+                    "Invalid ConceptMap data header in sheet 'data', row 1. "
+                    "Missing required column: '"
+                    + required_header
+                    + "'."
+                )
+
+        optional_headers = [
+            "element.display",
+            "target.display",
+            "target.comment",
+            "unmapped",
+        ]
+
+        for optional_header in optional_headers:
+            if heading_list.count(optional_header) > 1:
+                sys.exit(
+                    "Invalid ConceptMap data header in sheet 'data', row 1. "
+                    "Duplicate column: '"
+                    + optional_header
+                    + "'."
+                )
+
+        # target.property and target.dependsOn may be repeated, any other header is either
+        # reserved (see below) or the code of an easy property (column header = property code)
+        reserved_headers = {
+            "group.source",
+            "group.target",
+            "element.code",
+            "element.display",
+            "target.equivalence / target.relationship",
+            "target.code",
+            "target.display",
+            "target.comment",
+            "target.property",
+            "target.dependsOn",
+            "unmapped",
+        }
+
+        for column_index, header_name in enumerate(heading_list):
+            if header_name not in reserved_headers and header_name.startswith(("group.", "element.", "target.")):
+                sys.exit(
+                    "Invalid ConceptMap data header in sheet 'data', row 1, column "
+                    + str(column_index + 1)
+                    + ": unknown column '"
+                    + header_name
+                    + "'. Use 'target.property' (code|value|type), one column per property code (easy property), "
+                    "'target.dependsOn' (property|system|value|display) or 'unmapped' (mode|code|display|url)."
+                )
+
+        padded_row = list(row) + [""] * (len(heading_list) - len(row))
+        values = [value.strip() for value in padded_row[:len(heading_list)]]
+
+        # Completely empty rows at the end of the sheet are ignored.
+        if not any(values):
+            return
+
+        def get_value(header_name):
+            return values[heading_list.index(header_name)]
+
+        def get_column_values(header_name):
+            """Return (column number, value) of every non-empty cell of all columns with this header."""
+            return [
+                (column_index + 1, values[column_index])
+                for column_index, one_header in enumerate(heading_list)
+                if one_header == header_name and values[column_index]
+            ]
+
+        def get_target_property_type(property_code):
+            for one_property in self.property:
+                if one_property.code == property_code:
+                    return one_property.type.value
+            return "string"
+
+        def exit_invalid_property(column_number, message):
+            sys.exit(
+                "Invalid ConceptMap target property in sheet 'data', row "
+                + str(row_number)
+                + ", column "
+                + str(column_number)
+                + ": "
+                + message
+            )
+
+        def parse_target_property_value(property_value, property_type, column_number):
+            if property_type == "Coding":
+                coding = Coding(property_value)
+                if not coding.codesystem or not coding.code:
+                    exit_invalid_property(
+                        column_number,
+                        "Coding values require 'system^version^code^display^userSelected' with at least system and code.",
+                    )
+                return coding
+
+            if property_type == "boolean":
+                if property_value.lower() not in ("true", "false"):
+                    exit_invalid_property(column_number, "boolean values must be 'true' or 'false'.")
+                return property_value.lower() == "true"
+
+            if property_type == "integer":
+                try:
+                    return int(property_value)
+                except ValueError:
+                    exit_invalid_property(column_number, "'" + property_value + "' is not a valid integer.")
+
+            if property_type == "decimal":
+                import decimal
+                try:
+                    return decimal.Decimal(property_value)
+                except decimal.InvalidOperation:
+                    exit_invalid_property(column_number, "'" + property_value + "' is not a valid decimal.")
+
+            if property_type == "dateTime":
+                if not is_valid_fhir_datetime(property_value):
+                    exit_invalid_property(
+                        column_number,
+                        "'" + property_value + "' is not a valid FHIR dateTime (YYYY, YYYY-MM, YYYY-MM-DD or YYYY-MM-DDThh:mm:ss.sss+zz:zz).",
+                    )
+                return property_value
+
+            return property_value
+
+        def create_target_property(property_code, property_value, property_type, column_number):
+            if property_type not in CMGroup.CMElement.CMTarget.CMTargetProperty.type_values:
+                exit_invalid_property(
+                    column_number,
+                    "unsupported property type '"
+                    + property_type
+                    + "'. Expected one of: "
+                    + ", ".join(CMGroup.CMElement.CMTarget.CMTargetProperty.type_values)
+                    + ".",
+                )
+
+            target_property = CMGroup.CMElement.CMTarget.CMTargetProperty()
+            target_property.code = property_code
+            target_property.type = property_type
+            target_property.value = parse_target_property_value(property_value, property_type, column_number)
+            return target_property
+
+        def parse_unmapped(unmapped_value, column_number):
+            """Parse 'mode|code|display|url' (exactly four parts, only mode is required)."""
+            def exit_invalid_unmapped(message):
+                sys.exit(
+                    "Invalid ConceptMap unmapped in sheet 'data', row "
+                    + str(row_number)
+                    + ", column "
+                    + str(column_number)
+                    + ": "
+                    + message
+                )
+
+            unmapped_parts = [one_part.strip() for one_part in unmapped_value.split("|")]
+
+            if len(unmapped_parts) != 4:
+                exit_invalid_unmapped("expected 'mode|code|display|url' with exactly four parts (only mode is required).")
+
+            unmapped_mode, unmapped_code, unmapped_display, unmapped_url = unmapped_parts
+
+            if unmapped_mode not in ("provided", "fixed", "other-map"):
+                exit_invalid_unmapped(
+                    "'"
+                    + unmapped_mode
+                    + "' is not a valid mode. Expected one of: provided, fixed, other-map."
+                )
+
+            if unmapped_mode == "fixed" and not unmapped_code:
+                exit_invalid_unmapped("mode 'fixed' requires a code.")
+
+            if unmapped_mode == "other-map" and not unmapped_url:
+                exit_invalid_unmapped("mode 'other-map' requires a url.")
+
+            the_unmapped = CMGroup.CMUnmapped()
+            the_unmapped.mode = unmapped_mode
+            if unmapped_code:
+                the_unmapped.code = unmapped_code
+            if unmapped_display:
+                the_unmapped.display = unmapped_display
+            if unmapped_url:
+                the_unmapped.url = unmapped_url
+            return the_unmapped
+
+        group_source = get_value("group.source")
+        group_target = get_value("group.target")
+
+        if group_source or group_target:
+            self.cm_current_group = CMGroup()
+            if group_source:
+                self.cm_current_group.source = group_source
+            if group_target:
+                self.cm_current_group.target = group_target
+            self.group.append(self.cm_current_group)
+            self.cm_current_element = None
+        elif self.cm_current_group is None:
+            sys.exit(
+                "ConceptMap mapping data in sheet 'data', row "
+                + str(row_number)
+                + " must begin with a value in 'group.source' and/or 'group.target'."
+            )
+
+        element_code = get_value("element.code")
+        element_display = get_value("element.display") if "element.display" in heading_list else ""
+
+        target_equivalence = get_value("target.equivalence / target.relationship")
+        target_code = get_value("target.code")
+        target_display = get_value("target.display") if "target.display" in heading_list else ""
+        target_comment = get_value("target.comment") if "target.comment" in heading_list else ""
+
+        # unmapped belongs to the current group, the first one wins and a second one within the same group is an error
+        unmapped_cell = get_value("unmapped") if "unmapped" in heading_list else ""
+
+        if unmapped_cell:
+            unmapped_column_number = heading_list.index("unmapped") + 1
+            if self.cm_current_group.unmapped is not None:
+                sys.exit(
+                    "Invalid ConceptMap unmapped in sheet 'data', row "
+                    + str(row_number)
+                    + ", column "
+                    + str(unmapped_column_number)
+                    + ": the group already has an 'unmapped' definition, only one is allowed per group."
+                )
+            self.cm_current_group.unmapped = parse_unmapped(unmapped_cell, unmapped_column_number)
+
+        target_property_cells = get_column_values("target.property")
+        target_depends_on_cells = get_column_values("target.dependsOn")
+
+        # easy properties: the column header is the property code, the cell holds the value only
+        easy_property_values = []
+        for column_index, header_name in enumerate(heading_list):
+            if header_name in reserved_headers:
+                continue
+
+            property_value = values[column_index]
+            if not property_value:
+                continue
+
+            if not header_name:
+                sys.exit(
+                    "Invalid ConceptMap data in sheet 'data', row "
+                    + str(row_number)
+                    + ", column "
+                    + str(column_index + 1)
+                    + ": value '"
+                    + property_value
+                    + "' has no column header."
+                )
+
+            easy_property_values.append(
+                create_target_property(
+                    header_name,
+                    property_value,
+                    get_target_property_type(header_name),
+                    column_index + 1,
+                )
+            )
+
+        has_target = any([
+            target_equivalence,
+            target_code,
+            target_display,
+            target_comment,
+            target_property_cells,
+            target_depends_on_cells,
+            easy_property_values,
+        ])
+
+        if element_code:
+            self.cm_current_element = CMGroup.CMElement()
+            self.cm_current_element.code = element_code
+            if element_display:
+                self.cm_current_element.display = element_display
+            self.cm_current_group.element.append(self.cm_current_element)
+        elif element_display:
+            sys.exit(
+                "Invalid ConceptMap data in sheet 'data', row "
+                + str(row_number)
+                + ", column "
+                + str(heading_list.index("element.display") + 1)
+                + ": 'element.display' requires 'element.code'."
+            )
+        elif has_target and self.cm_current_element is None:
+            sys.exit(
+                "Invalid ConceptMap data in sheet 'data', row "
+                + str(row_number)
+                + ": target data requires a preceding row with 'element.code'."
+            )
+
+        if has_target:
+            target = CMGroup.CMElement.CMTarget()
+
+            if target_equivalence:
+                if target_equivalence not in CMGroup.CMElement.CMTarget.equivalence_values:
+                    sys.exit(
+                        "Invalid ConceptMap equivalence in sheet 'data', row "
+                        + str(row_number)
+                        + ", column "
+                        + str(heading_list.index("target.equivalence / target.relationship") + 1)
+                        + ": '"
+                        + target_equivalence
+                        + "'. Expected one of: "
+                        + ", ".join(CMGroup.CMElement.CMTarget.equivalence_values)
+                        + "."
+                    )
+                target.equivalence = target_equivalence
+
+            if target_code:
+                target.code = target_code
+            if target_display:
+                target.display = target_display
+            if target_comment:
+                target.comment = target_comment
+
+            target.property.extend(easy_property_values)
+
+            for column_number, target_property_cell in target_property_cells:
+                for target_property_entry in target_property_cell.split(";;"):
+                    property_parts = target_property_entry.split("|")
+
+                    if len(property_parts) != 3 or not property_parts[0] or not property_parts[1] or not property_parts[2]:
+                        exit_invalid_property(
+                            column_number,
+                            "expected 'code|value|type'; multiple entries must be separated by ';;'.",
+                        )
+
+                    target.property.append(
+                        create_target_property(
+                            property_parts[0],
+                            property_parts[1],
+                            property_parts[2],
+                            column_number,
+                        )
+                    )
+
+            # R4 ConceptMap.group.element.target.dependsOn: property (uri, 1..1), system (canonical, 0..1),
+            # value (string, 1..1), display (string, 0..1). Always exactly four parts, system and display may be empty.
+            for column_number, target_depends_on_cell in target_depends_on_cells:
+                for target_depends_on_entry in target_depends_on_cell.split(";;"):
+                    depends_on_parts = [one_part.strip() for one_part in target_depends_on_entry.split("|")]
+
+                    if len(depends_on_parts) != 4 or not depends_on_parts[0] or not depends_on_parts[2]:
+                        sys.exit(
+                            "Invalid ConceptMap target dependsOn in sheet 'data', row "
+                            + str(row_number)
+                            + ", column "
+                            + str(column_number)
+                            + ": expected 'property|system|value|display' with exactly four parts "
+                            "(property and value are required, system and display may be empty); "
+                            "multiple entries must be separated by ';;'."
+                        )
+
+                    target_depends_on = CMGroup.CMElement.CMTarget.CMTargetDependsOn()
+                    target_depends_on.property = depends_on_parts[0]
+                    if depends_on_parts[1]:
+                        target_depends_on.system = depends_on_parts[1]
+                    target_depends_on.value = depends_on_parts[2]
+                    if depends_on_parts[3]:
+                        target_depends_on.display = depends_on_parts[3]
+                    target.dependsOn.append(target_depends_on)
+
+            self.cm_current_element.target.append(target)
+
     # check metadata compliance for shareable profiles
     def ensure_shareable_profile_compliance(self):
         canonical_shareable_profile = None
-        if self.resource not in (Resource.CodeSystem, Resource.ValueSet):
+        if self.resource not in (Resource.CodeSystem, Resource.ValueSet, Resource.ConceptMap):
             raise ShareableCSVSError("resource")
         if self.resource == self.resource.CodeSystem:
             canonical_shareable_profile = "http://hl7.org/fhir/StructureDefinition/shareablecodesystem"
-        else:
+        elif self.resource == self.resource.ValueSet:
             canonical_shareable_profile = "http://hl7.org/fhir/StructureDefinition/shareablevalueset"
         if self.url is None: raise ShareableCSVSError("url")
         if self.version is None: raise ShareableCSVSError("version")
@@ -399,7 +850,7 @@ class PropCsvAndMaster():
             self.description = "-"
         if len(self.contact) == 0:
             self.contact.append(ContactDetail.from_string("|other^Not specified^^^^"))
-        if canonical_shareable_profile not in self.profiles:
+        if canonical_shareable_profile is not None and canonical_shareable_profile not in self.profiles:
             self.profiles.append(canonical_shareable_profile)
 
     def retrieve_level_of_VS_concept(self, concept):
@@ -592,6 +1043,22 @@ class PropCsvAndMaster():
     @trim_output
     def get_concept(self):
         return self.concept if hasattr(self,"concept") else None
+
+    @trim_output
+    def get_group(self):
+        return self.group if hasattr(self, "group") else None
+
+    @trim_output
+    def get_sourcecanonical(self):
+        return self.sourcecanonical if hasattr(self, "sourcecanonical") else None
+
+    @trim_output
+    def get_targetcanonical(self):
+        return self.targetcanonical if hasattr(self, "targetcanonical") else None
+
+    @trim_output
+    def get_unmapped(self):
+        return self.unmapped if hasattr(self, "unmapped") else None
 
     def set_statusToRetired(self, theCSConcept):
         theProp = CSConcept.ConceptProperty()
@@ -842,6 +1309,9 @@ class PropCsvAndMaster():
         if tmp := self.get_property():
             for oneProperty in tmp:
                 csv_meta.append(("property",str(oneProperty)))
+        # CM specific fields
+        if tmp := self.get_sourcecanonical(): csv_meta.append(("sourceCanonical",tmp))
+        if tmp := self.get_targetcanonical(): csv_meta.append(("targetCanonical",tmp))
         # end list of metaelements
 
         csv_header = []
@@ -856,185 +1326,223 @@ class PropCsvAndMaster():
             else:
                 self.parenting_by = ParentingBy.parentAndSystem
 
-        for oneConcept in conceptList:
-            csv_line = []
-            
-            # Common initialization for CodeSystems and ValueSets
-            headerIterator = 0
-            headerDesignationIterator = 0
-            headerExtensionIterator = 0
-            
-            # Common designation logic for both resource types
-            if file_style is FileStyle.propCSV:
-                easy_designations = []
-                other_designations = oneConcept.designation
-            elif file_style is FileStyle.spreadCT:
-                easy_designations = [oneDesig for oneDesig in oneConcept.designation 
-                                    if oneDesig.use.codesystem == 
-                                    "https://termgit.elga.gv.at/CodeSystem/austrian-designation-use"]
-                other_designations = [oneDesig for oneDesig in oneConcept.designation 
-                                    if oneDesig.use.codesystem != 
-                                    "https://termgit.elga.gv.at/CodeSystem/austrian-designation-use"]
-            
-            # for CodeSystems
-            if self.get_resource() == 'CodeSystem':
-                # adding values to already existing columns, if value empty then an empty string is added
-                headerPropertyIterator = 0
+        if self.get_resource() in ("CodeSystem","ValueSet"):
+            for oneConcept in conceptList:
+                csv_line = []
                 
+                # Common initialization for CodeSystems and ValueSets
+                headerIterator = 0
+                headerDesignationIterator = 0
+                headerExtensionIterator = 0
+                
+                # Common designation logic for both resource types
                 if file_style is FileStyle.propCSV:
-                    easy_properties = []
-                    other_properties = oneConcept.property
+                    easy_designations = []
+                    other_designations = oneConcept.designation
                 elif file_style is FileStyle.spreadCT:
-                    easy_properties = oneConcept.property
-                    other_properties = []
-
-                for csv_header_element in csv_header:
-
-                    if csv_header_element == "designation":
-                        if headerDesignationIterator < len(other_designations):
-                            csv_line.append(other_designations[headerDesignationIterator])
-                        else:
-                            csv_line.append('')
-                        headerDesignationIterator += 1
-
-                    elif csv_header_element == "extension":
-                        if headerExtensionIterator < len(oneConcept.extension):
-                            csv_line.append(oneConcept.extension[headerExtensionIterator])
-                        else:
-                            csv_line.append('')
-                        headerExtensionIterator += 1
-
-                    elif csv_header_element == "property":
-                        if headerPropertyIterator < len(other_properties):
-                            csv_line.append(other_properties[headerPropertyIterator])
-                        else:
-                            csv_line.append('')
-                        headerPropertyIterator += 1
-
-                    elif hasattr(oneConcept, csv_header_element) and (tmp := getattr(oneConcept,csv_header_element)):
-                        csv_line.append(tmp)
+                    easy_designations = [oneDesig for oneDesig in oneConcept.designation 
+                                        if oneDesig.use.codesystem == 
+                                        "https://termgit.elga.gv.at/CodeSystem/austrian-designation-use"]
+                    other_designations = [oneDesig for oneDesig in oneConcept.designation 
+                                        if oneDesig.use.codesystem != 
+                                        "https://termgit.elga.gv.at/CodeSystem/austrian-designation-use"]
+                
+                # for CodeSystems
+                if self.get_resource() == 'CodeSystem':
+                    # adding values to already existing columns, if value empty then an empty string is added
+                    headerPropertyIterator = 0
                     
-                    elif easy_designations and (fitting_easy_desigs := [oneDesig for oneDesig in easy_designations if oneDesig.use.code == csv_header_element]):
-                        header_easy_desig_iteratior = csv_header[:headerIterator].count(csv_header_element)
-                        if header_easy_desig_iteratior < len(fitting_easy_desigs) and (tmp := fitting_easy_desigs[header_easy_desig_iteratior]):
-                            csv_line.append(tmp.value)
-                        else:
-                            csv_line.append('')
+                    if file_style is FileStyle.propCSV:
+                        easy_properties = []
+                        other_properties = oneConcept.property
+                    elif file_style is FileStyle.spreadCT:
+                        easy_properties = oneConcept.property
+                        other_properties = []
 
-                    elif easy_properties and (fitting_easy_props := [oneProp for oneProp in easy_properties if oneProp.code == csv_header_element]):
-                        header_easy_prop_iteratior = csv_header[:headerIterator].count(csv_header_element)
-                        if header_easy_prop_iteratior < len(fitting_easy_props) and (tmp := fitting_easy_props[header_easy_prop_iteratior]):
-                            csv_line.append(tmp.value)
-                        else:
-                            csv_line.append('')
+                    for csv_header_element in csv_header:
 
-                    else:
-                        csv_line.append('')
+                        if csv_header_element == "designation":
+                            if headerDesignationIterator < len(other_designations):
+                                csv_line.append(other_designations[headerDesignationIterator])
+                            else:
+                                csv_line.append('')
+                            headerDesignationIterator += 1
 
-                    headerIterator += 1
-
-                # adding not existing columns because we just got some values
-                if 'code' not in csv_header and (tmp := oneConcept.code):
-                    csv_header.append('code')
-                    csv_line.append(tmp)
-                if 'display' not in csv_header and (tmp := oneConcept.display):
-                    csv_header.append('display')
-                    csv_line.append(tmp)
-                if 'definition' not in csv_header and (tmp := oneConcept.definition):
-                    csv_header.append('definition')
-                    csv_line.append(tmp)
-                while other_designations and headerDesignationIterator < len(other_designations):
-                    csv_header.append('designation')
-                    csv_line.append(other_designations[headerDesignationIterator])
-                    headerDesignationIterator += 1
-                while (conceptExtension := oneConcept.extension) and headerExtensionIterator < len(conceptExtension):
-                    csv_header.append('extension')
-                    csv_line.append(conceptExtension[headerExtensionIterator])
-                    headerExtensionIterator += 1
-                while other_properties and headerPropertyIterator < len(other_properties):
-                    csv_header.append('property')
-                    csv_line.append(other_properties[headerPropertyIterator])
-                    headerPropertyIterator += 1
-                
-                for one_easy_design in easy_designations:
-                    while csv_header.count(one_easy_design.use.code) < len(fitting_easy_desigs := [one_desig for one_desig in easy_designations if one_desig.use.code == one_easy_design.use.code]):
-                        csv_line.append(fitting_easy_desigs[csv_header.count(one_easy_design.use.code)].value)
-                        csv_header.append(one_easy_design.use.code) 
-                        
-                for one_easy_prop in easy_properties:
-                    while csv_header.count(one_easy_prop.code) < len(fitting_easy_props := [one_prop for one_prop in easy_properties if one_prop.code == one_easy_prop.code]):
-                        csv_line.append(fitting_easy_props[csv_header.count(one_easy_prop.code)].value)
-                        csv_header.append(one_easy_prop.code)
-
-            # for ValueSets
-            elif self.get_resource() == 'ValueSet':
-                # adding values to already existing columns, if value empty then an empty string is added
-                headerFilterIterator = 0
-                
-                for csv_header_element in csv_header:
-
-                    if csv_header_element == "designation":
-                        if headerDesignationIterator < len(other_designations):
-                            csv_line.append(other_designations[headerDesignationIterator])
-                        else:
-                            csv_line.append('')
-                        headerDesignationIterator += 1
-
-                    elif csv_header_element == "filter":
-                        if headerFilterIterator < len(oneConcept.filter):
-                            csv_line.append(oneConcept.filter[headerFilterIterator])
-                        else:
-                            csv_line.append('')
-                        headerFilterIterator += 1
-
-                    elif csv_header_element == "extension":
-                        extension_found = False
-                        while (conceptExtension := oneConcept.extension) and headerExtensionIterator < len(conceptExtension) and not extension_found:
-                            # skip conceptOrder if in extensions
-                            if not conceptExtension[headerExtensionIterator].url == ext.ConceptOrder.extension_canonical:
-                                csv_line.append(conceptExtension[headerExtensionIterator])
-                                extension_found = True
+                        elif csv_header_element == "extension":
+                            if headerExtensionIterator < len(oneConcept.extension):
+                                csv_line.append(oneConcept.extension[headerExtensionIterator])
+                            else:
+                                csv_line.append('')
                             headerExtensionIterator += 1
 
-                        if not extension_found:
+                        elif csv_header_element == "property":
+                            if headerPropertyIterator < len(other_properties):
+                                csv_line.append(other_properties[headerPropertyIterator])
+                            else:
+                                csv_line.append('')
+                            headerPropertyIterator += 1
+
+                        elif hasattr(oneConcept, csv_header_element) and (tmp := getattr(oneConcept,csv_header_element)):
+                            csv_line.append(tmp)
+                        
+                        elif easy_designations and (fitting_easy_desigs := [oneDesig for oneDesig in easy_designations if oneDesig.use.code == csv_header_element]):
+                            header_easy_desig_iteratior = csv_header[:headerIterator].count(csv_header_element)
+                            if header_easy_desig_iteratior < len(fitting_easy_desigs) and (tmp := fitting_easy_desigs[header_easy_desig_iteratior]):
+                                csv_line.append(tmp.value)
+                            else:
+                                csv_line.append('')
+
+                        elif easy_properties and (fitting_easy_props := [oneProp for oneProp in easy_properties if oneProp.code == csv_header_element]):
+                            header_easy_prop_iteratior = csv_header[:headerIterator].count(csv_header_element)
+                            if header_easy_prop_iteratior < len(fitting_easy_props) and (tmp := fitting_easy_props[header_easy_prop_iteratior]):
+                                csv_line.append(tmp.value)
+                            else:
+                                csv_line.append('')
+
+                        else:
                             csv_line.append('')
 
-                    elif self.parenting_by == ParentingBy.conceptOrder and csv_header_element == 'conceptOrder' and (tmp := oneConcept):
-                        for one_ext in tmp.extension:
-                            if one_ext.url == ext.ConceptOrder.extension_canonical:
-                                if one_ext.value:
-                                    csv_line.append(one_ext.value)
-                                break
-                        else:
-                            # Use index of current concept when generating conceptOrder from scratch.
-                            # Add +1 in order to prevent conceptOrder of value '0' as this will be interpreted as 'False' in if-statements
-                            csv_line.append(conceptList.index(oneConcept) + 1)
-                    elif self.parenting_by == ParentingBy.conceptOrder and csv_header_element == 'parentByConceptOrder' and (tmp := oneConcept.parent):
-                        for one_ext in tmp.extension:
-                            if one_ext.url == ext.ConceptOrder.extension_canonical:
-                                if one_ext.value:
-                                    csv_line.append(one_ext.value)
+                        headerIterator += 1
+
+                    # adding not existing columns because we just got some values
+                    if 'code' not in csv_header and (tmp := oneConcept.code):
+                        csv_header.append('code')
+                        csv_line.append(tmp)
+                    if 'display' not in csv_header and (tmp := oneConcept.display):
+                        csv_header.append('display')
+                        csv_line.append(tmp)
+                    if 'definition' not in csv_header and (tmp := oneConcept.definition):
+                        csv_header.append('definition')
+                        csv_line.append(tmp)
+                    while other_designations and headerDesignationIterator < len(other_designations):
+                        csv_header.append('designation')
+                        csv_line.append(other_designations[headerDesignationIterator])
+                        headerDesignationIterator += 1
+                    while (conceptExtension := oneConcept.extension) and headerExtensionIterator < len(conceptExtension):
+                        csv_header.append('extension')
+                        csv_line.append(conceptExtension[headerExtensionIterator])
+                        headerExtensionIterator += 1
+                    while other_properties and headerPropertyIterator < len(other_properties):
+                        csv_header.append('property')
+                        csv_line.append(other_properties[headerPropertyIterator])
+                        headerPropertyIterator += 1
+                    
+                    for one_easy_design in easy_designations:
+                        while csv_header.count(one_easy_design.use.code) < len(fitting_easy_desigs := [one_desig for one_desig in easy_designations if one_desig.use.code == one_easy_design.use.code]):
+                            csv_line.append(fitting_easy_desigs[csv_header.count(one_easy_design.use.code)].value)
+                            csv_header.append(one_easy_design.use.code) 
+                            
+                    for one_easy_prop in easy_properties:
+                        while csv_header.count(one_easy_prop.code) < len(fitting_easy_props := [one_prop for one_prop in easy_properties if one_prop.code == one_easy_prop.code]):
+                            csv_line.append(fitting_easy_props[csv_header.count(one_easy_prop.code)].value)
+                            csv_header.append(one_easy_prop.code)
+
+                # for ValueSets
+                elif self.get_resource() == 'ValueSet':
+                    # adding values to already existing columns, if value empty then an empty string is added
+                    headerFilterIterator = 0
+                    
+                    for csv_header_element in csv_header:
+
+                        if csv_header_element == "designation":
+                            if headerDesignationIterator < len(other_designations):
+                                csv_line.append(other_designations[headerDesignationIterator])
+                            else:
+                                csv_line.append('')
+                            headerDesignationIterator += 1
+
+                        elif csv_header_element == "filter":
+                            if headerFilterIterator < len(oneConcept.filter):
+                                csv_line.append(oneConcept.filter[headerFilterIterator])
+                            else:
+                                csv_line.append('')
+                            headerFilterIterator += 1
+
+                        elif csv_header_element == "extension":
+                            extension_found = False
+                            while (conceptExtension := oneConcept.extension) and headerExtensionIterator < len(conceptExtension) and not extension_found:
+                                # skip conceptOrder if in extensions
+                                if not conceptExtension[headerExtensionIterator].url == ext.ConceptOrder.extension_canonical:
+                                    csv_line.append(conceptExtension[headerExtensionIterator])
+                                    extension_found = True
+                                headerExtensionIterator += 1
+
+                            if not extension_found:
+                                csv_line.append('')
+
+                        elif self.parenting_by == ParentingBy.conceptOrder and csv_header_element == 'conceptOrder' and (tmp := oneConcept):
+                            for one_ext in tmp.extension:
+                                if one_ext.url == ext.ConceptOrder.extension_canonical:
+                                    if one_ext.value:
+                                        csv_line.append(one_ext.value)
                                     break
-                                else:
-                                    # if parentByConceptOrder is used and the parent concept has got the extension a proper value is required
-                                    import sys
-                                    sys.exit('If parentByConceptOrder is used and the parent concept uses the extension a proper value is required. See concept with code: ' + tmp.code)
-                        else:
-                            # Use index of current concept when generating conceptOrder from scratch.
-                            # Add +1 in order to prevent conceptOrder of value '0' as this will be interpreted as 'False' in if-statements
-                            csv_line.append(conceptList.index(tmp) + 1)
-                    elif self.parenting_by == ParentingBy.parentAndSystem and csv_header_element == 'parent' and (tmp := oneConcept.parent):
-                        if tmp.code:
-                            csv_line.append(tmp.code)
-                        else:
-                            csv_line.append('')
-                    elif self.parenting_by == ParentingBy.parentAndSystem and csv_header_element == 'parentSystem' and (tmp := oneConcept.parent):
-                        if tmp.system:
-                            csv_line.append(tmp.system)
-                        else:
-                            csv_line.append('')
+                            else:
+                                # Use index of current concept when generating conceptOrder from scratch.
+                                # Add +1 in order to prevent conceptOrder of value '0' as this will be interpreted as 'False' in if-statements
+                                csv_line.append(conceptList.index(oneConcept) + 1)
+                        elif self.parenting_by == ParentingBy.conceptOrder and csv_header_element == 'parentByConceptOrder' and (tmp := oneConcept.parent):
+                            for one_ext in tmp.extension:
+                                if one_ext.url == ext.ConceptOrder.extension_canonical:
+                                    if one_ext.value:
+                                        csv_line.append(one_ext.value)
+                                        break
+                                    else:
+                                        # if parentByConceptOrder is used and the parent concept has got the extension a proper value is required
+                                        import sys
+                                        sys.exit('If parentByConceptOrder is used and the parent concept uses the extension a proper value is required. See concept with code: ' + tmp.code)
+                            else:
+                                # Use index of current concept when generating conceptOrder from scratch.
+                                # Add +1 in order to prevent conceptOrder of value '0' as this will be interpreted as 'False' in if-statements
+                                csv_line.append(conceptList.index(tmp) + 1)
+                        elif self.parenting_by == ParentingBy.parentAndSystem and csv_header_element == 'parent' and (tmp := oneConcept.parent):
+                            if tmp.code:
+                                csv_line.append(tmp.code)
+                            else:
+                                csv_line.append('')
+                        elif self.parenting_by == ParentingBy.parentAndSystem and csv_header_element == 'parentSystem' and (tmp := oneConcept.parent):
+                            if tmp.system:
+                                csv_line.append(tmp.system)
+                            else:
+                                csv_line.append('')
 
-                    elif csv_header_element == 'version':
+                        elif csv_header_element == 'version':
+                            # write the system version if existent
+                            if  tmp := oneConcept.version:
+                                csv_line.append(tmp)
+                            else:
+                                # retrieve version from metadata
+
+                                # theoretically one_concept.system could be either canonical or OID in
+                                # most cases, however, it would be the canonical
+                                if tmp := self.gainVersionFromCanonical(oneConcept.system):
+                                    csv_line.append(tmp)
+                                elif tmp := self.gainVersionFromOid(oneConcept.system):
+                                    csv_line.append(tmp)
+                                else: # in case no version for the codesystem is available
+                                    csv_line.append('')
+
+                        elif hasattr(oneConcept, csv_header_element) and (tmp := getattr(oneConcept,csv_header_element)):
+                            csv_line.append(tmp)
+                        
+                        elif easy_designations and (fitting_easy_desigs := [oneDesig for oneDesig in easy_designations if oneDesig.use.code == csv_header_element]):
+                            header_easy_desig_iteratior = csv_header[:headerIterator].count(csv_header_element)
+                            if header_easy_desig_iteratior < len(fitting_easy_desigs) and (tmp := fitting_easy_desigs[header_easy_desig_iteratior]):
+                                csv_line.append(tmp.value)
+                            else:
+                                csv_line.append('')
+                        
+                        else:
+                            csv_line.append('')
+                        
+                        headerIterator += 1
+
+                    # adding not existing columns because we just got some values
+                    if 'system' not in csv_header and (tmp := oneConcept.system):
+                        csv_header.append('system')
+                        csv_line.append(tmp)
+                    if 'version' not in csv_header:
+                        # create 'version' header in any case
+                        csv_header.append('version')
                         # write the system version if existent
                         if  tmp := oneConcept.version:
                             csv_line.append(tmp)
@@ -1049,121 +1557,239 @@ class PropCsvAndMaster():
                                 csv_line.append(tmp)
                             else: # in case no version for the codesystem is available
                                 csv_line.append('')
-
-                    elif hasattr(oneConcept, csv_header_element) and (tmp := getattr(oneConcept,csv_header_element)):
+                    if 'code' not in csv_header and (tmp := oneConcept.code):
+                        csv_header.append('code')
                         csv_line.append(tmp)
-                    
-                    elif easy_designations and (fitting_easy_desigs := [oneDesig for oneDesig in easy_designations if oneDesig.use.code == csv_header_element]):
-                        header_easy_desig_iteratior = csv_header[:headerIterator].count(csv_header_element)
-                        if header_easy_desig_iteratior < len(fitting_easy_desigs) and (tmp := fitting_easy_desigs[header_easy_desig_iteratior]):
-                            csv_line.append(tmp.value)
+                    if 'display' not in csv_header and (tmp := oneConcept.display):
+                        csv_header.append('display')
+                        csv_line.append(tmp)
+                    while other_designations and headerDesignationIterator < len(other_designations):
+                        csv_header.append('designation')
+                        csv_line.append(other_designations[headerDesignationIterator])
+                        headerDesignationIterator += 1
+
+                    if self.parenting_by == ParentingBy.conceptOrder and 'conceptOrder' not in csv_header and oneConcept:
+                        csv_header.append('conceptOrder')
+                        for one_ext in oneConcept.extension:
+                            if one_ext.url == ext.ConceptOrder.extension_canonical:
+                                if one_ext.value:
+                                    csv_line.append(one_ext.value)
+                                break
+                        else:
+                            # Use index of current concept when generating conceptOrder from scratch.
+                            # Add +1 in order to prevent conceptOrder of value '0' as this will be interpreted as 'False' in if-statements
+                            csv_line.append(conceptList.index(oneConcept) + 1)
+                    if self.parenting_by == ParentingBy.conceptOrder and 'parentByConceptOrder' not in csv_header and (tmp := oneConcept.parent):
+                        csv_header.append('parentByConceptOrder')
+                        for one_ext in tmp.extension:
+                            if one_ext.url == ext.ConceptOrder.extension_canonical:
+                                if one_ext.value:
+                                    csv_line.append(one_ext.value)
+                                    break
+                                else:
+                                    # if parentByConceptOrder is used and the parent concept has got the extension a proper value is required
+                                    import sys
+                                    sys.exit('If parentByConceptOrder is used and the parent concept uses the extension a proper value is required. See concept with code: ' + tmp.code)
+                        else:
+                            # Use index of current concept when generating conceptOrder from scratch.
+                            # Add +1 in order to prevent conceptOrder of value '0' as this will be interpreted as 'False' in if-statements
+                            csv_line.append(conceptList.index(tmp) + 1)
+                    if self.parenting_by == ParentingBy.parentAndSystem and 'parent' not in csv_header and (tmp := oneConcept.parent):
+                        csv_header.append('parent')
+                        if tmp.code:
+                            csv_line.append(tmp.code)
                         else:
                             csv_line.append('')
-                    
-                    else:
-                        csv_line.append('')
-                    
-                    headerIterator += 1
-
-                # adding not existing columns because we just got some values
-                if 'system' not in csv_header and (tmp := oneConcept.system):
-                    csv_header.append('system')
-                    csv_line.append(tmp)
-                if 'version' not in csv_header:
-                    # create 'version' header in any case
-                    csv_header.append('version')
-                    # write the system version if existent
-                    if  tmp := oneConcept.version:
-                        csv_line.append(tmp)
-                    else:
-                        # retrieve version from metadata
-
-                        # theoretically one_concept.system could be either canonical or OID in
-                        # most cases, however, it would be the canonical
-                        if tmp := self.gainVersionFromCanonical(oneConcept.system):
-                            csv_line.append(tmp)
-                        elif tmp := self.gainVersionFromOid(oneConcept.system):
-                            csv_line.append(tmp)
-                        else: # in case no version for the codesystem is available
+                    if self.parenting_by == ParentingBy.parentAndSystem and 'parentSystem' not in csv_header and (tmp := oneConcept.parent):
+                        csv_header.append('parentSystem')
+                        if tmp.system:
+                            csv_line.append(tmp.system)
+                        else:
                             csv_line.append('')
-                if 'code' not in csv_header and (tmp := oneConcept.code):
-                    csv_header.append('code')
-                    csv_line.append(tmp)
-                if 'display' not in csv_header and (tmp := oneConcept.display):
-                    csv_header.append('display')
-                    csv_line.append(tmp)
-                while other_designations and headerDesignationIterator < len(other_designations):
-                    csv_header.append('designation')
-                    csv_line.append(other_designations[headerDesignationIterator])
-                    headerDesignationIterator += 1
 
-                if self.parenting_by == ParentingBy.conceptOrder and 'conceptOrder' not in csv_header and oneConcept:
-                    csv_header.append('conceptOrder')
-                    for one_ext in oneConcept.extension:
-                        if one_ext.url == ext.ConceptOrder.extension_canonical:
-                            if one_ext.value:
-                                csv_line.append(one_ext.value)
-                            break
-                    else:
-                        # Use index of current concept when generating conceptOrder from scratch.
-                        # Add +1 in order to prevent conceptOrder of value '0' as this will be interpreted as 'False' in if-statements
-                        csv_line.append(conceptList.index(oneConcept) + 1)
-                if self.parenting_by == ParentingBy.conceptOrder and 'parentByConceptOrder' not in csv_header and (tmp := oneConcept.parent):
-                    csv_header.append('parentByConceptOrder')
-                    for one_ext in tmp.extension:
-                        if one_ext.url == ext.ConceptOrder.extension_canonical:
-                            if one_ext.value:
-                                csv_line.append(one_ext.value)
-                                break
+                    while (conceptFilter := oneConcept.filter) and headerFilterIterator < len(conceptFilter):
+                        csv_header.append('filter')
+                        csv_line.append(conceptFilter[headerFilterIterator])
+                        headerFilterIterator += 1
+                    while (conceptExtension := oneConcept.extension) and headerExtensionIterator < len(conceptExtension):
+                        # skip conceptOrder if in extensions and parentingByConceptOrder is actived, because of possible redundancy
+                        if not conceptExtension[headerExtensionIterator].url == ext.ConceptOrder.extension_canonical:
+                            csv_header.append('extension')
+                            csv_line.append(conceptExtension[headerExtensionIterator])
+                        headerExtensionIterator += 1
+                    
+                    # Common easy_designations completion for ValueSets
+                    for one_easy_design in easy_designations:
+                        while csv_header.count(one_easy_design.use.code) < len(fitting_easy_desigs := [one_desig for one_desig in easy_designations if one_desig.use.code == one_easy_design.use.code]):
+                            csv_line.append(fitting_easy_desigs[csv_header.count(one_easy_design.use.code)].value)
+                            csv_header.append(one_easy_design.use.code)
+                    
+                    if 'abstract' not in csv_header and (tmp := oneConcept.abstract):
+                        csv_header.append('abstract')
+                        csv_line.append(tmp)
+                    if 'inactive' not in csv_header and (tmp := oneConcept.inactive):
+                        csv_header.append('inactive')
+                        csv_line.append(tmp)
+                    if 'exclude' not in csv_header and (tmp := oneConcept.exclude):
+                        csv_header.append('exclude')
+                        csv_line.append(tmp)
+
+                csv_list.append(csv_line)
+                
+        elif self.get_resource() == "ConceptMap":
+            import sys
+            has_element_display = False
+            has_target_display = False
+            has_target_comment = False
+            has_unmapped = False
+            max_target_depends_on_count = 0
+            # property code -> maximum number of values within one target (insertion order = first occurrence)
+            target_property_max_counts = {}
+
+            for one_group in self.get_group():
+                if one_group.unmapped is not None:
+                    has_unmapped = True
+
+                for one_element in one_group.element:
+                    if one_element.display:
+                        has_element_display = True
+
+                    for one_target in one_element.target:
+                        if one_target.display:
+                            has_target_display = True
+                        if one_target.comment:
+                            has_target_comment = True
+
+                        max_target_depends_on_count = max(max_target_depends_on_count, len(one_target.dependsOn))
+
+                        property_counts = {}
+                        for one_target_property in one_target.property:
+                            property_counts[one_target_property.code] = property_counts.get(one_target_property.code, 0) + 1
+                            target_property_max_counts.setdefault(one_target_property.code, 0)
+
+                        for property_code, property_count in property_counts.items():
+                            target_property_max_counts[property_code] = max(
+                                target_property_max_counts[property_code],
+                                property_count,
+                            )
+
+            csv_header.extend([
+                "group.source",
+                "group.target",
+                "element.code",
+            ])
+
+            if has_element_display:
+                csv_header.append("element.display")
+
+            csv_header.append("target.equivalence / target.relationship")
+            csv_header.append("target.code")
+
+            if has_target_display:
+                csv_header.append("target.display")
+
+            if has_target_comment:
+                csv_header.append("target.comment")
+
+            # easy properties: one column per property code and value, repeated for multiple values
+            for property_code, property_max_count in target_property_max_counts.items():
+                csv_header.extend([property_code] * property_max_count)
+
+            csv_header.extend(["target.dependsOn"] * max_target_depends_on_count)
+
+            if has_unmapped:
+                csv_header.append("unmapped")
+
+            for one_group in self.get_group():
+                group_written = False
+
+                # a group without elements or an element without targets is written as row with the available information only
+                for one_element in (one_group.element or [CMGroup.CMElement()]):
+                    element_written = False
+
+                    for one_target in (one_element.target or [CMGroup.CMElement.CMTarget()]):
+                        csv_line = []
+
+                        is_first_row_of_group = not group_written
+
+                        if not group_written:
+                            csv_line.append(one_group.source or "")
+                            csv_line.append(one_group.target or "")
+                            group_written = True
+                        else:
+                            csv_line.append("")
+                            csv_line.append("")
+
+                        csv_line.append(one_element.code or "")
+
+                        if has_element_display:
+                            if not element_written:
+                                csv_line.append(one_element.display or "")
                             else:
-                                # if parentByConceptOrder is used and the parent concept has got the extension a proper value is required
-                                import sys
-                                sys.exit('If parentByConceptOrder is used and the parent concept uses the extension a proper value is required. See concept with code: ' + tmp.code)
-                    else:
-                        # Use index of current concept when generating conceptOrder from scratch.
-                        # Add +1 in order to prevent conceptOrder of value '0' as this will be interpreted as 'False' in if-statements
-                        csv_line.append(conceptList.index(tmp) + 1)
-                if self.parenting_by == ParentingBy.parentAndSystem and 'parent' not in csv_header and (tmp := oneConcept.parent):
-                    csv_header.append('parent')
-                    if tmp.code:
-                        csv_line.append(tmp.code)
-                    else:
-                        csv_line.append('')
-                if self.parenting_by == ParentingBy.parentAndSystem and 'parentSystem' not in csv_header and (tmp := oneConcept.parent):
-                    csv_header.append('parentSystem')
-                    if tmp.system:
-                        csv_line.append(tmp.system)
-                    else:
-                        csv_line.append('')
+                                csv_line.append("")
 
-                while (conceptFilter := oneConcept.filter) and headerFilterIterator < len(conceptFilter):
-                    csv_header.append('filter')
-                    csv_line.append(conceptFilter[headerFilterIterator])
-                    headerFilterIterator += 1
-                while (conceptExtension := oneConcept.extension) and headerExtensionIterator < len(conceptExtension):
-                    # skip conceptOrder if in extensions and parentingByConceptOrder is actived, because of possible redundancy
-                    if not conceptExtension[headerExtensionIterator].url == ext.ConceptOrder.extension_canonical:
-                        csv_header.append('extension')
-                        csv_line.append(conceptExtension[headerExtensionIterator])
-                    headerExtensionIterator += 1
-                
-                # Common easy_designations completion for ValueSets
-                for one_easy_design in easy_designations:
-                    while csv_header.count(one_easy_design.use.code) < len(fitting_easy_desigs := [one_desig for one_desig in easy_designations if one_desig.use.code == one_easy_design.use.code]):
-                        csv_line.append(fitting_easy_desigs[csv_header.count(one_easy_design.use.code)].value)
-                        csv_header.append(one_easy_design.use.code)
-                
-                if 'abstract' not in csv_header and (tmp := oneConcept.abstract):
-                    csv_header.append('abstract')
-                    csv_line.append(tmp)
-                if 'inactive' not in csv_header and (tmp := oneConcept.inactive):
-                    csv_header.append('inactive')
-                    csv_line.append(tmp)
-                if 'exclude' not in csv_header and (tmp := oneConcept.exclude):
-                    csv_header.append('exclude')
-                    csv_line.append(tmp)
+                        element_written = True
 
-            csv_list.append(csv_line)
+                        csv_line.append(one_target.equivalence or "")
+                        csv_line.append(one_target.code or "")
+
+                        if has_target_display:
+                            csv_line.append(one_target.display or "")
+
+                        if has_target_comment:
+                            csv_line.append(one_target.comment or "")
+
+                        target_property_values = {}
+                        for one_target_property in one_target.property:
+                            target_property_values.setdefault(
+                                one_target_property.code,
+                                [],
+                            ).append(one_target_property.get_spreadsheet_value())
+
+                        for property_code, property_max_count in target_property_max_counts.items():
+                            property_values = target_property_values.get(property_code, [])
+                            for property_index in range(property_max_count):
+                                csv_line.append(property_values[property_index] if property_index < len(property_values) else "")
+
+                        # always the four parts property|system|value|display
+                        for depends_on_index in range(max_target_depends_on_count):
+                            if depends_on_index < len(one_target.dependsOn):
+                                one_target_depends_on = one_target.dependsOn[depends_on_index]
+                                csv_line.append(
+                                    "|".join([
+                                        one_target_depends_on.property or "",
+                                        one_target_depends_on.system or "",
+                                        one_target_depends_on.value or "",
+                                        one_target_depends_on.display or "",
+                                    ])
+                                )
+                            else:
+                                csv_line.append("")
+
+                        # unmapped is written once per group, in the first row of the group
+                        if has_unmapped:
+                            if is_first_row_of_group and one_group.unmapped is not None:
+                                if one_group.unmapped.relationship:
+                                    sys.exit(
+                                        "The ConceptMap group with source '"
+                                        + str(one_group.source)
+                                        + "' and target '"
+                                        + str(one_group.target)
+                                        + "' has an unmapped.relationship (R5 extension), which is not supported by spreadCT. "
+                                        "spreadCT supports only the R4 elements mode|code|display|url."
+                                    )
+                                csv_line.append(
+                                    "|".join([
+                                        one_group.unmapped.mode or "",
+                                        one_group.unmapped.code or "",
+                                        one_group.unmapped.display or "",
+                                        one_group.unmapped.url or "",
+                                    ])
+                                )
+                            else:
+                                csv_line.append("")
+
+                        csv_list.append(csv_line)
 
         csv_list.insert(0,csv_header)
 
@@ -1286,8 +1912,10 @@ class SpreadCTasXLSX():
     def parse(inFilename):
         import pandas as pd
 
-        read_meta = pd.read_excel(inFilename, keep_default_na=False, sheet_name="meta", header=None, names=None)
-        read_data = pd.read_excel(inFilename, keep_default_na=False, sheet_name="data", header=None, names=None)
+        # Read all spreadsheet values as strings. This preserves codes such as
+        # "007" and prevents pandas from converting them to integers or floats.
+        read_meta = pd.read_excel(inFilename, keep_default_na=False, sheet_name="meta", header=None, names=None, dtype=str)
+        read_data = pd.read_excel(inFilename, keep_default_na=False, sheet_name="data", header=None, names=None, dtype=str)
 
         read_meta.to_csv(inFilename.replace('.1.spreadct.xlsx', '.meta.1.spreadct.csv'), index = None, header=False, sep=';', quoting=1, quotechar='"', encoding='utf-8')
         read_data.to_csv(inFilename.replace('.1.spreadct.xlsx', '.data.1.spreadct.csv'), index = None, header=False, sep=';', quoting=1, quotechar='"', encoding='utf-8')
@@ -1304,6 +1932,7 @@ class SpreadCTasXLSX():
 class Resource(enum.Enum):
     ValueSet = 'ValueSet'
     CodeSystem = 'CodeSystem'
+    ConceptMap = 'ConceptMap'
 
 class Status(enum.Enum):
     draft = 'draft'
@@ -1619,6 +2248,190 @@ class Extension():
 
     def __str__(self) -> str:
         return self.url + "|" + (str(self.value) if self.value else "") + "|" + self.type.value
+
+class CMGroup():
+    def __init__(self):
+        self.source = None
+        self.target = None
+        self.element = []
+        self.unmapped = None
+
+    @trim_output
+    def get_source(self):
+        return self.source if hasattr(self, "source") else None
+
+    @trim_output
+    def get_target(self):
+        return self.target if hasattr(self, "target") else None
+
+    @trim_output
+    def get_element(self):
+        return self.element if hasattr(self, "element") else None
+
+    @trim_output
+    def get_unmapped(self):
+        return self.unmapped if hasattr(self, "unmapped") else None
+
+
+    class CMElement():
+        def __init__(self):
+            self.code = None
+            self.display = None
+            self.target = []
+
+        @trim_output
+        def get_code(self):
+            return self.code if hasattr(self, "code") else None
+
+        @trim_output
+        def get_display(self):
+            return self.display if hasattr(self, "display") else None
+
+        @trim_output
+        def get_target(self):
+            return self.target if hasattr(self, "target") else None
+
+
+        class CMTarget():
+            # The R4 equivalence is read from the spreadsheet column
+            # "target.equivalence / target.relationship".
+            equivalence_values = (
+                "relatedto",
+                "equivalent",
+                "equal",
+                "wider",
+                "subsumes",
+                "narrower",
+                "specializes",
+                "inexact",
+                "unmatched",
+                "disjoint",
+            )
+
+            def __init__(self):
+                self.equivalence = None
+                self.code = None
+                self.display = None
+                self.comment = None
+                self.property = []
+                self.dependsOn = []
+
+            @trim_output
+            def get_equivalence(self):
+                return self.equivalence if hasattr(self, "equivalence") else None
+
+            @trim_output
+            def get_code(self):
+                return self.code if hasattr(self, "code") else None
+
+            @trim_output
+            def get_display(self):
+                return self.display if hasattr(self, "display") else None
+
+            @trim_output
+            def get_comment(self):
+                return self.comment if hasattr(self, "comment") else None
+
+            @trim_output
+            def get_property(self):
+                return self.property if hasattr(self, "property") else None
+
+            @trim_output
+            def get_dependsOn(self):
+                return self.dependsOn if hasattr(self, "dependsOn") else None
+
+
+            class CMTargetProperty():
+                # Supported spreadsheet types for ConceptMap target properties.
+                # They match the value[x] types of the R5 ConceptMap.group.element.target.property.
+                type_values = (
+                    "code",
+                    "Coding",
+                    "string",
+                    "integer",
+                    "boolean",
+                    "dateTime",
+                    "decimal",
+                )
+
+                def __init__(self):
+                    self.code = None
+                    self.value = None
+                    self.type = None
+
+                @trim_output
+                def get_code(self):
+                    return self.code if hasattr(self, "code") else None
+
+                @trim_output
+                def get_value(self):
+                    return self.value if hasattr(self, "value") else None
+
+                @trim_output
+                def get_type(self):
+                    return self.type if hasattr(self, "type") else None
+
+                @trim_output
+                def get_spreadsheet_value(self):
+                    if self.type == "Coding":
+                        return str(self.value)
+                    if self.type == "boolean":
+                        return "true" if self.value else "false"
+                    return str(self.value)
+
+
+            class CMTargetDependsOn():
+                def __init__(self):
+                    self.property = None
+                    self.system = None
+                    self.value = None
+                    self.display = None
+
+                @trim_output
+                def get_property(self):
+                    return self.property if hasattr(self, "property") else None
+
+                @trim_output
+                def get_system(self):
+                    return self.system if hasattr(self, "system") else None
+
+                @trim_output
+                def get_value(self):
+                    return self.value if hasattr(self, "value") else None
+
+                @trim_output
+                def get_display(self):
+                    return self.display if hasattr(self, "display") else None
+
+
+    class CMUnmapped():
+        def __init__(self):
+            self.mode = None
+            self.code = None
+            self.display = None
+            self.url = None
+            # only used when an R5 relationship is carried by the xver extension, not supported in spreadCT
+            self.relationship = None
+
+        @trim_output
+        def get_mode(self):
+            return self.mode if hasattr(self, "mode") else None
+
+        @trim_output
+        def get_code(self):
+            return self.code if hasattr(self, "code") else None
+
+        @trim_output
+        def get_display(self):
+            return self.display if hasattr(self, "display") else None
+
+        @trim_output
+        def get_url(self):
+            return self.url if hasattr(self, "url") else None
+
+        @trim_output
+        def get_relationship(self):
+            return self.relationship if hasattr(self, "relationship") else None
 
 # upper case first character: https://stackoverflow.com/questions/3840843/how-to-downcase-the-first-character-of-a-string
 first_char_to_upper = lambda s: s[:1].upper() + s[1:] if s else ''

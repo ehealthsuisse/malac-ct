@@ -8,9 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - #30 Added the profiles `ShareableCodeSystem` and `ShareableValueSet` as frameworks for CS and VS: required but missing metadata now throws a ShareableCSVSError, metadata fields description, experimental, publisher, and contact are defaulted if missing.
+- #10 Added ConceptMap support for the spreadCT format `ConceptMap-<id>.1.spreadct.xlsx` (sheets `meta` and `data`) and the conversion from and to FHIR R4 `.4.fhir.json` and `.4.fhir.xml`. The resource type is detected by the file name prefix `ConceptMap-`.
+- #10 ConceptMap: R5 `target.property` as easy properties (column header = property code, type from the `property` entries of `meta`, default `string`) or as `target.property` columns (`code|value|type`). They are written to R4 with the cross-version extensions `extension-ConceptMap.group.element.target.property` and `extension-ConceptMap.property` of `hl7.fhir.uv.xver-r5.r4`.
+- #10 ConceptMap: `target.dependsOn` columns (`property|system|value|display`) are mapped to the native R4 element `ConceptMap.group.element.target.dependsOn`.
+- #10 ConceptMap: the `unmapped` column (`mode|code|display|url`) defines `ConceptMap.group.unmapped` per group, a second `unmapped` within one group leads to an error. An `unmapped.relationship` given as R5 cross-version extension in FHIR is kept when converting FHIR to FHIR, but cannot be written to spreadCT.
+- #10 ConceptMaps are only supported in `.1.propcsv.csv`, `.1.propcsv.xlsx`, `.1.spreadct.xlsx`, `.4.fhir.xml` and `.4.fhir.json`. Without `-o` only these formats are written, with `-o` or as input every other format leads to an error.
 
 ### Changed
 - #64 Explicit Parsing of experimental values
+- #10 The metadata `date` is now validated against the FHIR dateTime format (`YYYY`, `YYYY-MM`, `YYYY-MM-DD` or `YYYY-MM-DDThh:mm:ss.sss+zz:zz`) and kept as given for CodeSystems, ValueSets and ConceptMaps. A real Excel date cell is converted to a FHIR dateTime with time and UTC offset, a text cell has to match the FHIR format exactly. Other text formats, e.g. `dd.mm.yyyy`, now lead to an error naming the cell.
 
 ## [5.1.0+20260617]
 

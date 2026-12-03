@@ -3,9 +3,10 @@ from malac_ct import extensions_dict
 import prop_csv_and_master as pcam
 import fhir4_codesystem as f4cs
 import fhir4_valueset as f4vs
+import fhir4_conceptmap as f4cm
 import malac_hd_fhir_utils as utils # imported directly, will be a own pypi package in the future
 
-for mod in [f4cs.supermod, f4vs.supermod]:
+for mod in [f4cs.supermod, f4vs.supermod, f4cm.supermod]:
     mod.Resource.exportJsonAttributes = utils.exportJsonAttributesResource
     #mod.ResourceContainer.exportJsonResult = utils.exportJsonResultResourceContainer
     #mod.Narrative.exportJsonResult = utils.exportJsonResultNarrative
@@ -134,20 +135,23 @@ def get_identifier(self):
     """
     identifier_list = self.get_identifier()
     the_identifier_list = []
-    for one_identifier in identifier_list:
-        # NOT SUPPORTED one_identifier.get_use()
 
-        # NOT SUPPORTED one_identifier.get_type()
+    # A resource without identifiers may return None instead of an empty list.
+    if identifier_list:
+        for one_identifier in identifier_list:
+            # NOT SUPPORTED one_identifier.get_use()
 
-        # NOT SUPPORTED one_identifier.get_system()
+            # NOT SUPPORTED one_identifier.get_type()
 
-        # TODO same for FSH
-        if (tmp := one_identifier.get_value()) and 'urn:oid:' in tmp.get_value():
-            the_identifier_list.append(tmp.get_value().replace('urn:oid:', ''))
+            # NOT SUPPORTED one_identifier.get_system()
 
-        # NOT SUPPORTED one_identifier.get_period()
+            # TODO same for FSH
+            if (tmp := one_identifier.get_value()) and 'urn:oid:' in tmp.get_value():
+                the_identifier_list.append(tmp.get_value().replace('urn:oid:', ''))
 
-        # NOT SUPPORTED one_identifier.get_assigner()
+            # NOT SUPPORTED one_identifier.get_period()
+
+            # NOT SUPPORTED one_identifier.get_assigner()
 
     return the_identifier_list
 
@@ -721,7 +725,7 @@ def exporto_extension(globals, fhir_target, pcam_source, extension_url, is_expan
     # in case no extensions could be written at all
     return False
 
-class FHIR4CsAndVs:
+class FHIR4CsVsCm:
     """Class serves as entrypoint for properly parsing and writing
     FHIR CodeSystem and ValueSet resources.
     """
@@ -743,6 +747,11 @@ class FHIR4CsAndVs:
         elif 'ValueSet-' in filename:
             fhir_res = f4vs.parse(filename)
             ensure_shareable_profile_compliance(fhir_res, "http://hl7.org/fhir/StructureDefinition/shareablevalueset", f4vs)
+            return fhir_res
+        elif 'ConceptMap-' in filename:
+            fhir_res = f4cm.parse(filename)
+            # TODO needing a shareable for conceptMap?
+            # ensure_shareable_profile_compliance(fhir_res, "http://hl7.org/fhir/StructureDefinition/shareablevalueset", f4vs)
             return fhir_res
         else:
             sys.exit('Filename does not comply with convention: either "CodeSystem-" or "ValueSet-"')
@@ -767,8 +776,10 @@ class FHIR4CsAndVs:
             f4cs.CodeSystem.exporto(input, outfile)
         elif resource == 'ValueSet':
             f4vs.ValueSet.exporto(input, outfile)
+        elif resource == 'ConceptMap':
+            f4cm.ConceptMap.exporto(input, outfile)
 
-class FHIR4CsAndVsJson():
+class FHIR4CsVsCmJson():
     """Class serves as entrypoint for properly parsing and writing
     FHIR CodeSystem and ValueSet resources as json.
     """
@@ -787,6 +798,11 @@ class FHIR4CsAndVsJson():
                 fhir_res = utils.parse_json(f4vs.supermod, json.load(f))
                 ensure_shareable_profile_compliance(fhir_res, "http://hl7.org/fhir/StructureDefinition/shareablevalueset", f4vs)
                 return fhir_res
+            elif 'ConceptMap-' in filename:
+                fhir_res = utils.parse_json(f4cm.supermod, json.load(f))
+                # TODO needing a shareable for conceptMap?
+                # ensure_shareable_profile_compliance(fhir_res, "http://hl7.org/fhir/StructureDefinition/shareablevalueset", f4vs)
+                return fhir_res
             else:
                 sys.exit('Filename does not comply with convention: either "CodeSystem-" or "ValueSet-"')
 
@@ -796,3 +812,6 @@ class FHIR4CsAndVsJson():
             f4cs.CodeSystem.exporto(input, outfile, json=True)
         elif resource == 'ValueSet':
             f4vs.ValueSet.exporto(input, outfile, json=True)
+        elif resource == 'ConceptMap':
+            f4cm.ConceptMap.exporto(input, outfile, json=True)
+        

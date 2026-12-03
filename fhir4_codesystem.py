@@ -24,7 +24,7 @@ from lxml import etree as etree_
 
 import fhir4_codesystem_super as supermod
 import prop_csv_and_master as pcam
-import fhir4_cs_and_vs as f4csvs
+import fhir4_cs_vs_cm as f4csvscm
 from ext import ReplacedBy
 
 def parsexml_(infile, parser=None, **kwargs):
@@ -76,87 +76,87 @@ class CodeSystem(supermod.CodeSystem, pcam.PropCsvAndMaster):
 
     @pcam.trim_output
     def get_id(self):
-        return f4csvs.get_id(super())
+        return f4csvscm.get_id(super())
 
     @pcam.trim_output
     def get_profiles(self):
-        return f4csvs.get_profiles(super())
+        return f4csvscm.get_profiles(super())
 
     @pcam.trim_output
     def get_implicitrules(self):
-        return f4csvs.get_implicitrules(super())
+        return f4csvscm.get_implicitrules(super())
 
     @pcam.trim_output
     def get_language(self):
-        return f4csvs.get_language(super())
+        return f4csvscm.get_language(super())
 
     @pcam.trim_output
     def get_text(self):
-        return f4csvs.get_text(super())
+        return f4csvscm.get_text(super())
 
     @pcam.trim_output
     def get_contained(self):
-        return f4csvs.get_contained(super())
+        return f4csvscm.get_contained(super())
 
     @pcam.trim_output
     def get_extension(self):
-        return f4csvs.get_extension(super())
+        return f4csvscm.get_extension(super())
 
     @pcam.trim_output
     def get_modifierextension(self):
-        return f4csvs.get_modifierextension(super())
+        return f4csvscm.get_modifierextension(super())
 
     @pcam.trim_output
     def get_url(self):
-        return f4csvs.get_url(super())
+        return f4csvscm.get_url(super())
 
     @pcam.trim_output
     def get_identifier(self):
-        return f4csvs.get_identifier(super())
+        return f4csvscm.get_identifier(super())
 
     @pcam.trim_output
     def get_version(self):
-        return f4csvs.get_version(super())
+        return f4csvscm.get_version(super())
 
     @pcam.trim_output
     def get_name(self):
-        return f4csvs.get_name(super())
+        return f4csvscm.get_name(super())
 
     @pcam.trim_output
     def get_title(self):
-        return f4csvs.get_title(super())
+        return f4csvscm.get_title(super())
 
     @pcam.trim_output
     def get_status(self):
-        return f4csvs.get_status(super())
+        return f4csvscm.get_status(super())
 
     @pcam.trim_output
     def get_experimental(self):
-        return f4csvs.get_experimental(super())
+        return f4csvscm.get_experimental(super())
 
     @pcam.trim_output
     def get_date(self):
-        return f4csvs.get_date(super())
+        return f4csvscm.get_date(super())
 
     @pcam.trim_output
     def get_publisher(self):
-        return f4csvs.get_publisher(super())
+        return f4csvscm.get_publisher(super())
 
     @pcam.trim_output
     def get_contact(self):
-        return f4csvs.get_contact(super())
+        return f4csvscm.get_contact(super())
 
     @pcam.trim_output
     def get_description(self):
-        return f4csvs.get_description(super())
+        return f4csvscm.get_description(super())
 
     @pcam.trim_output
     def get_usecontext(self):
-        return f4csvs.get_usecontext(super())
+        return f4csvscm.get_usecontext(super())
 
     @pcam.trim_output
     def get_jurisdiction(self):
-        return f4csvs.get_jurisdiction(super())
+        return f4csvscm.get_jurisdiction(super())
 
     @pcam.trim_output
     def get_immutable(self):
@@ -168,11 +168,11 @@ class CodeSystem(supermod.CodeSystem, pcam.PropCsvAndMaster):
 
     @pcam.trim_output
     def get_purpose(self):
-        return f4csvs.get_purpose(super())
+        return f4csvscm.get_purpose(super())
 
     @pcam.trim_output
     def get_copyright(self):
-        return f4csvs.get_copyright(super())
+        return f4csvscm.get_copyright(super())
 
     @pcam.trim_output
     def get_casesensitive(self):
@@ -345,7 +345,7 @@ class CodeSystem(supermod.CodeSystem, pcam.PropCsvAndMaster):
                 the_concept = pcam.CSConcept()
 
                 # read extensions
-                f4csvs.parse_extension(the_concept, one_concept)
+                f4csvscm.parse_extension(the_concept, one_concept)
 
                 if tmp := one_concept.get_code():
                     the_concept.code = tmp.get_value()
@@ -357,7 +357,7 @@ class CodeSystem(supermod.CodeSystem, pcam.PropCsvAndMaster):
                     the_concept.definition = tmp.get_value()
 
                 if tmp := one_concept.get_designation():
-                    the_concept.designation = f4csvs.parse_concept_designation(tmp)
+                    the_concept.designation = f4csvscm.parse_concept_designation(tmp)
 
                 if tmp := one_concept.get_property():
                     property_list = tmp
@@ -414,7 +414,7 @@ class CodeSystem(supermod.CodeSystem, pcam.PropCsvAndMaster):
         codesystem = CodeSystem()
 
         # export general metadata
-        f4csvs.exporto(self, globals(), codesystem)
+        f4csvscm.exporto(self, globals(), codesystem)
 
         if tmp := self.get_casesensitive():
             codesystem.set_caseSensitive(booleanSub(value=tmp))
@@ -485,7 +485,7 @@ class CodeSystem(supermod.CodeSystem, pcam.PropCsvAndMaster):
             codesystem.set_concept(CodeSystem.exporto_concept(tmp))
 
         # export profiles this late because it may depend on the actual application of an extension if a profile may be added or not
-        f4csvs.exporto_profiles(self, globals(), codesystem)
+        f4csvscm.exporto_profiles(self, globals(), codesystem)
 
         # export the FHIR CodeSystem resource to the outfile
         if json:
@@ -505,7 +505,7 @@ class CodeSystem(supermod.CodeSystem, pcam.PropCsvAndMaster):
             the_concept = CodeSystem_ConceptSub()
 
             # add replaceBy extension
-            f4csvs.exporto_extension(globals(), the_concept, one_concept, ReplacedBy.extension_canonical)
+            f4csvscm.exporto_extension(globals(), the_concept, one_concept, ReplacedBy.extension_canonical)
 
             if tmp := one_concept.code:
                 the_concept.set_code(codeSub(value=tmp))
@@ -517,7 +517,7 @@ class CodeSystem(supermod.CodeSystem, pcam.PropCsvAndMaster):
                 the_concept.set_definition(stringSub(value=tmp))
 
             if tmp := one_concept.designation:
-                the_concept.set_designation(f4csvs.exporto_concept_designation(globals(), CodeSystem_DesignationSub, tmp))
+                the_concept.set_designation(f4csvscm.exporto_concept_designation(globals(), CodeSystem_DesignationSub, tmp))
 
             if tmp := one_concept.property:
                 property_list = tmp
