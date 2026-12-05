@@ -2,6 +2,7 @@ import argparse
 from datetime import datetime
 import sys
 import time
+import prof
 
 # malac directly convertable classes as dictionary with fileending as key, first element value with module and second element with official name
 listOClasses = {
@@ -36,8 +37,16 @@ extensions_dict = {
     "http://hl7.org/fhir/StructureDefinition/valueset-conceptOrder":["ext","ConceptOrder"]
     }
 
+def ext_argument(value):
+    """argparse type for -ext: only canonicals of the known extensions are allowed."""
+    if value in extensions_dict:
+        return value
+    if value in prof.PROFILE_REGISTRY:
+        raise argparse.ArgumentTypeError("'" + value + "' is a profile and not an extension, use -prof instead.")
+    raise argparse.ArgumentTypeError("unknown extension '" + value + "'. Allowed values: " + ", ".join(extensions_dict))
+
 descriptionText = "This is the MArkup LAnguage Converter for Clinical Terminologies, short MaLaC-CT. See arguments for more details."
-versionNumber = "6.0.0+2026xxxx"
+versionNumber = "5.2.0+2026xxxx"
 
 def init_argparse() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=descriptionText)
@@ -69,7 +78,10 @@ def init_argparse() -> argparse.ArgumentParser:
         "-convTs", "--conversionTimestamp", help="Specify the conversion timestamp which is also used as expansion timestamp in case of value set resources.", required=False
     )
     parser.add_argument(
-        '-ext', '--extension', action='append', help='Specify the canonical URL of the FHIR extension that shall be activated.', required=False
+        '-ext', '--extension', action='append', type=ext_argument, help='Specify the canonical URL of the FHIR extension that shall be activated.', required=False
+    )
+    parser.add_argument(
+        '-prof', '--profile', action='append', type=prof.prof_argument, help="Activate the compliance with a FHIR profile. Use 'shareable' to activate the matching Shareable profile (ShareableCodeSystem, ShareableValueSet or ShareableConceptMap) of the processed resource, or specify the canonical URL of one profile. Profiles may also be activated by meta.profile of the input.", required=False
     )
     return parser
 
@@ -174,6 +186,9 @@ def main() -> None:
         for extension in args.extension:
             if extension in extensions_dict:
                 input.activated_extension_dict[extension] = extensions_dict[extension]
+
+    # activate the requested profiles (-prof and meta.profile of the input) and apply their checks
+    prof.apply_shareable_compliance(input, args.profile)
 
     # append to all processedTerminology lists
     if args.appendProcessedTerminologyTo:

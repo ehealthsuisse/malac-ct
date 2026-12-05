@@ -66,54 +66,24 @@ SaveElementTreeNode = True
 @pcam.trim_output
 def get_Meta_with_name(self,meta_name):
         for oneMeta in self.get_Classification()[0].get_Meta():
-            if oneMeta.get_name == meta_name:
+            if oneMeta.get_name() == meta_name:
                 return oneMeta.get_value()
 
-def ensure_shareable_profile_compliance(rootObj):
-    # shareable profile compliance:
-    if not any(metaObj.get_name() == "url" for metaObj in rootObj.get_Meta()):
-        raise pcam.ShareableCSVSError("url")
-    
-    # if not any(identifierObj.get_status)
-    identifiers = rootObj.get_Identifier()
-    if not identifiers or identifiers[0].get_status() is None:
-        raise pcam.ShareableCSVSError("status")
+@pcam.trim_output
+def get_meta_list_with_name(self, meta_name):
+    meta_list = []
+    for one_meta in self.get_Classification()[0].get_Meta():
+        if one_meta.get_name() == meta_name:
+            meta_list.append(one_meta.get_value())
+    return meta_list
 
-    if (descriptionMeta := next((m for m in rootObj.get_Meta() if m.get_name() == "description"), None)) is None:
-        rootObj.Meta.append(MetaSub("description", "-"))
-    elif descriptionMeta.get_value().strip() == "":
-        descriptionMeta.set_value("-")
-    
-    if not any(metaObj.get_name() == "experimental" for metaObj in rootObj.get_Meta()):
-        rootObj.Meta.append(MetaSub("experimental", False))
-    
-    if len(rootObj.Class) == 0:
-        raise pcam.ShareableCSVSError("concept")
-    
-    # title: name and version
-    if rootObj.Title[0].get_name() is None or rootObj.Title[0].get_version() is None:
-        raise pcam.ShareableCSVSError("name or version")
-    
-    # TODO find out where the authors are hiding
-    # if rootObj.Authors is None:
-    #     raise pcam.ShareableCSVSError()
-    meta_resource = next(
-        (r for r in rootObj.Meta if r.get_name() == "resource"),
-        None,
-    )
-    if meta_resource is None:
-        raise pcam.ShareableCSVSError("resource")
-
-    resource_type = meta_resource.get_value()
-    if resource_type == "CodeSystem":
-        canonical_shareable_profile = "http://hl7.org/fhir/StructureDefinition/shareablecodesystem"
-    elif resource_type == "ValueSet":
-        canonical_shareable_profile = "http://hl7.org/fhir/StructureDefinition/shareablevalueset"
-    else:
-        raise ValueError(f"Unsupported resource type: {resource_type!r}")
-    profiles = [p for p in rootObj.Meta if p.get_name() == "profile"]
-    if canonical_shareable_profile not in [p.value for p in profiles]:
-        rootObj.Meta.append(MetaSub("profile", canonical_shareable_profile))
+def set_meta_with_name(self, meta_name, meta_value):
+    """sets the value of the first meta with the given name, or adds a new meta if there is none."""
+    for one_meta in self.get_Classification()[0].get_Meta():
+        if one_meta.get_name() == meta_name:
+            one_meta.set_value(meta_value)
+            return
+    self.get_Classification()[0].get_Meta().append(MetaSub(meta_name, meta_value))
 
 class ClaML3Sub(supermod.ClaML3, pcam.PropCsvAndMaster):
     def __init__(self, version=None, Classification=None, **kwargs_):
@@ -126,6 +96,33 @@ class ClaML3Sub(supermod.ClaML3, pcam.PropCsvAndMaster):
     @pcam.trim_output
     def get_resource(self):
         return get_Meta_with_name(self,'resource')
+
+    @pcam.trim_output
+    def get_profiles(self):
+        return get_meta_list_with_name(self, 'profile')
+
+    # used by prof.py to complete the metadata, if a profile is active
+    def prof_add_profile(self, canonical):
+        if canonical not in get_meta_list_with_name(self, 'profile'):
+            self.get_Classification()[0].get_Meta().append(MetaSub('profile', canonical))
+
+    def prof_set_description(self, description):
+        set_meta_with_name(self, 'description', description)
+
+    def prof_set_experimental(self, experimental):
+        set_meta_with_name(self, 'experimental', str(experimental).lower())
+
+    def prof_set_publisher(self, publisher):
+        if (authors := self.get_Classification()[0].get_Authors()) is None:
+            self.get_Classification()[0].set_Authors(AuthorsSub(Author=[AuthorSub(publisher)]))
+        else:
+            authors.get_Author().insert(0, AuthorSub(publisher))
+
+    def prof_add_default_contact(self):
+        if (authors := self.get_Classification()[0].get_Authors()) is None:
+            authors = AuthorsSub()
+            self.get_Classification()[0].set_Authors(authors)
+        authors.get_Author().append(AuthorSub("Not specified", None, "Not specified"))
 
     @pcam.trim_output
     def get_id(self):
@@ -160,11 +157,13 @@ class ClaML3Sub(supermod.ClaML3, pcam.PropCsvAndMaster):
 
     @pcam.trim_output
     def get_status(self):
-        return self.get_Classification()[0].get_Identifier()[0].get_status()
+        if identifiers := self.get_Classification()[0].get_Identifier():
+            return identifiers[0].get_status()
+        return None
 
     @pcam.trim_output
     def get_experimental(self):
-        return get_Meta_with_name(self,'experimental')
+        return pcam.parse_boolean(get_Meta_with_name(self,'experimental'), 'experimental')
 
     @pcam.trim_output
     def get_date(self):
@@ -172,11 +171,25 @@ class ClaML3Sub(supermod.ClaML3, pcam.PropCsvAndMaster):
 
     @pcam.trim_output
     def get_publisher(self):
-        return self.get_Classification()[0].get_Authors().get_Author()[0].get_name()
+        if (authors := self.get_Classification()[0].get_Authors()) and authors.get_Author():
+            return authors.get_Author()[0].get_name()
+        return None
 
     @pcam.trim_output
     def get_contact(self):
-        return self.get_Classification()[0].get_Authors().get_Author()[0].get_valueOf_()
+        # the first author is the publisher, every further author is a contact (see exporto)
+        contact_list = []
+        if authors := self.get_Classification()[0].get_Authors():
+            for one_author in authors.get_Author()[1:]:
+                one_contact = pcam.ContactDetail()
+                one_contact.name = one_author.get_name()
+                if one_author.get_valueOf_():
+                    one_contact_point = pcam.ContactDetail.ContactPoint()
+                    one_contact_point.value = one_author.get_valueOf_()
+                    one_contact_point.system = pcam.ContactDetail.ContactPoint.ContactPointSystem.other
+                    one_contact.telecom = [one_contact_point]
+                contact_list.append(one_contact)
+        return contact_list
 
     @pcam.trim_output
     def get_description(self):
@@ -365,7 +378,7 @@ class ClaML3Sub(supermod.ClaML3, pcam.PropCsvAndMaster):
         if tmp := self.get_identifier():
             for oneIdentifier in tmp:
                 mainIdent.set_uid(oneIdentifier)
-        if (tmp := self.get_experimental()) is not None: metas.append(MetaSub('experimental',tmp))
+        if (tmp := self.get_experimental()) is not None: metas.append(MetaSub('experimental',str(tmp).lower()))
         if tmp := self.get_date():
             mainIdent.set_date(datetime.datetime.strptime(tmp[:10], '%Y-%m-%d'))
         authors = None
@@ -699,8 +712,6 @@ def parse(inFilename, silence=True):
         rootClass = supermod.ClaML3
     rootObj = rootClass.factory()
     rootObj.build(rootNode)
-
-    ensure_shareable_profile_compliance(rootObj.Classification[0])
 
     # Enable Python to collect the space used by the DOM.
     if not SaveElementTreeNode:

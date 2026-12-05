@@ -4,10 +4,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [6.0.0+2026xxxx]
+## [5.2.0+2026xxxx]
 
 ### Added
-- #30 Added the profiles `ShareableCodeSystem` and `ShareableValueSet` as frameworks for CS and VS: required but missing metadata now throws a ShareableCSVSError, metadata fields description, experimental, publisher, and contact are defaulted if missing.
+- #4 #24 Added the opt-in compliance with the profiles `ShareableCodeSystem`, `ShareableValueSet` and `ShareableConceptMap`. It is only active if requested, either by the new CLI argument `-prof` (`-prof shareable` activates the profile matching the resource type, `-prof <canonical>` activates one specific profile) or by the canonical in `meta.profile` of the input (`profile` in the meta of propCSV/spreadCT, `* meta.profile` in FSH). Without activation a terminology is converted unchanged. If active, missing mandatory elements throw a `ShareableCSVSError` (CodeSystem and ValueSet: `url`, `status`, `name`, `version` and at least one concept; ConceptMap: `url`, `version`, `title`, `status` and at least one group), a missing `description` and `experimental` is defaulted (CodeSystem and ValueSet additionally `publisher` and `contact`) and the canonical is added to `meta.profile`.
 - #10 Added ConceptMap support for the spreadCT format `ConceptMap-<id>.1.spreadct.xlsx` (sheets `meta` and `data`) and the conversion from and to FHIR R4 `.4.fhir.json` and `.4.fhir.xml`. The resource type is detected by the file name prefix `ConceptMap-`.
 - #10 ConceptMap: R5 `target.property` as easy properties (column header = property code, type from the `property` entries of `meta`, default `string`) or as `target.property` columns (`code|value|type`). They are written to R4 with the cross-version extensions `extension-ConceptMap.group.element.target.property` and `extension-ConceptMap.property` of `hl7.fhir.uv.xver-r5.r4`.
 - #10 ConceptMap: `target.dependsOn` columns (`property|system|value|display`) are mapped to the native R4 element `ConceptMap.group.element.target.dependsOn`.
@@ -15,8 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - #10 ConceptMaps are only supported in `.1.propcsv.csv`, `.1.propcsv.xlsx`, `.1.spreadct.xlsx`, `.4.fhir.xml` and `.4.fhir.json`. Without `-o` only these formats are written, with `-o` or as input every other format leads to an error.
 
 ### Changed
-- #64 Explicit Parsing of experimental values
+- #64 #24 `experimental` is read as a boolean in all formats (`true` and `false` in any case, an empty value means not set) and always written in lower case. Any other value leads to an error.
 - #10 The metadata `date` is now validated against the FHIR dateTime format (`YYYY`, `YYYY-MM`, `YYYY-MM-DD` or `YYYY-MM-DDThh:mm:ss.sss+zz:zz`) and kept as given for CodeSystems, ValueSets and ConceptMaps. A real Excel date cell is converted to a FHIR dateTime with time and UTC offset, a text cell has to match the FHIR format exactly. Other text formats, e.g. `dd.mm.yyyy`, now lead to an error naming the cell.
+- #24 The CLI argument `-ext` now only accepts the canonicals of the known extensions. Every other value, including the canonicals of profiles (use `-prof` for them), leads to an error instead of being ignored.
+
+### Fixed
+- #24 ClaML3: `get_Meta_with_name` compared the method `get_name` instead of its result, so no meta value and no resource type was found. The getters `get_status`, `get_publisher` and `get_contact` no longer fail, if the identifier or the authors are missing, and `get_contact` returns contact details like the other formats.
 
 ## [5.1.0+20260617]
 

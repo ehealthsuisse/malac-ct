@@ -404,6 +404,22 @@ class CodeSystem(supermod.CodeSystem, pcam.PropCsvAndMaster):
 
         return self.concept
 
+    # used by prof.py to complete the metadata, if a profile is active
+    def prof_add_profile(self, canonical):
+        f4csvscm.prof_add_profile(self, globals(), canonical)
+
+    def prof_set_description(self, description):
+        f4csvscm.prof_set_description(self, globals(), description)
+
+    def prof_set_experimental(self, experimental):
+        f4csvscm.prof_set_experimental(self, globals(), experimental)
+
+    def prof_set_publisher(self, publisher):
+        f4csvscm.prof_set_publisher(self, globals(), publisher)
+
+    def prof_add_default_contact(self):
+        f4csvscm.prof_add_default_contact(self, globals())
+
     def exporto(self, outfile, json=False):
         """Write information to a FHIR CodeSystem.
 
