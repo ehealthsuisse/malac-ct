@@ -80,6 +80,14 @@ def get_meta_list_with_name(self, meta_name):
 
     return meta_list
 
+def set_meta_with_name(self, meta_name, meta_value):
+    """sets the value of the first meta with the given name, or adds a new meta if there is none."""
+    for one_meta in self.get_Meta():
+        if one_meta.get_name() == meta_name:
+            one_meta.set_value(meta_value)
+            return
+    self.get_Meta().append(MetaSub(meta_name, meta_value))
+
 def exporto_extension_to_class(claml_metas, extensions_written_to_metas, claml_class, pcam_source):
     """Write all extensions from the pcam_source to claml.
 
@@ -112,7 +120,6 @@ def check_for_duplicates(tempConcept, conceptList):
                     if hasattr(tempConcept, "system") and hasattr(concept, "system") and concept.system == tempConcept.system:
                         raise pcam.DuplicateConceptError(f"Duplicate concept code found: {tempConcept.code}")
 
-
 #class Class(supermod.Class):
 #    def get_sortierreihenfolge(self):
 #        return get_Meta_with_name(self,'Sortierreihenfolge')
@@ -142,6 +149,29 @@ class ClaML2Sub(supermod.ClaML2, pcam.PropCsvAndMaster):
     @pcam.trim_output
     def get_profiles(self):
         return get_meta_list_with_name(self, 'profile')
+
+    # used by prof.py to complete the metadata, if a profile is active
+    def prof_add_profile(self, canonical):
+        if canonical not in get_meta_list_with_name(self, 'profile'):
+            self.get_Meta().append(MetaSub('profile', canonical))
+
+    def prof_set_description(self, description):
+        set_meta_with_name(self, 'description', description)
+
+    def prof_set_experimental(self, experimental):
+        set_meta_with_name(self, 'experimental', str(experimental).lower())
+
+    def prof_set_publisher(self, publisher):
+        if (authors := self.get_Authors()) is None:
+            self.set_Authors(AuthorsSub(Author=[AuthorSub(publisher, '')]))
+        else:
+            authors.add_Author(AuthorSub(publisher, ''))
+
+    def prof_add_default_contact(self):
+        if (authors := self.get_Authors()) is None:
+            self.set_Authors(AuthorsSub(Author=[AuthorSub("", "other^Not specified^^^^")]))
+        else:
+            authors.add_Author(AuthorSub("", "other^Not specified^^^^"))
 
     # todo create get url for other classifications
     @pcam.trim_output
@@ -187,7 +217,7 @@ class ClaML2Sub(supermod.ClaML2, pcam.PropCsvAndMaster):
 
     @pcam.trim_output
     def get_experimental(self):
-        return get_Meta_with_name(self,'experimental')
+        return pcam.parse_boolean(get_Meta_with_name(self,'experimental'), 'experimental')
 
     @pcam.trim_output
     def get_date(self):
@@ -201,7 +231,7 @@ class ClaML2Sub(supermod.ClaML2, pcam.PropCsvAndMaster):
         author_name_list = []
         if authors := self.get_Authors():
             for author in authors.get_Author():
-                if tmp_name := author.get_name():
+                if (tmp_name := author.get_name()) and not author.valueOf_:
                     author_name_list.append(tmp_name)
         return ' & '.join(author_name_list) or None
 
@@ -666,7 +696,7 @@ class ClaML2Sub(supermod.ClaML2, pcam.PropCsvAndMaster):
             identifiers = []
             for oneIdentifier in tmp:
                 identifiers.append(IdentifierSub(None,oneIdentifier))
-        if tmp := self.get_experimental(): metas.append(MetaSub('experimental',tmp))
+        if (tmp := self.get_experimental()) is not None: metas.append(MetaSub('experimental',str(tmp).lower()))
         if tmp := self.get_date(): title.date = tmp
         authors = None
         if (tmp := self.get_publisher()) and (tmp != "None"):
@@ -1114,6 +1144,7 @@ def parse(inFilename, silence=True):
         rootClass = supermod.ClaML2
     rootObj = rootClass.factory()
     rootObj.build(rootNode)
+
     # Enable Python to collect the space used by the DOM.
     if not SaveElementTreeNode:
         doc = None

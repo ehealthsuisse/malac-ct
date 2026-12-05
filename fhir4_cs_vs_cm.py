@@ -3,9 +3,10 @@ from malac_ct import extensions_dict
 import prop_csv_and_master as pcam
 import fhir4_codesystem as f4cs
 import fhir4_valueset as f4vs
+import fhir4_conceptmap as f4cm
 import malac_hd_fhir_utils as utils # imported directly, will be a own pypi package in the future
 
-for mod in [f4cs.supermod, f4vs.supermod]:
+for mod in [f4cs.supermod, f4vs.supermod, f4cm.supermod]:
     mod.Resource.exportJsonAttributes = utils.exportJsonAttributesResource
     #mod.ResourceContainer.exportJsonResult = utils.exportJsonResultResourceContainer
     #mod.Narrative.exportJsonResult = utils.exportJsonResultNarrative
@@ -134,20 +135,23 @@ def get_identifier(self):
     """
     identifier_list = self.get_identifier()
     the_identifier_list = []
-    for one_identifier in identifier_list:
-        # NOT SUPPORTED one_identifier.get_use()
 
-        # NOT SUPPORTED one_identifier.get_type()
+    # A resource without identifiers may return None instead of an empty list.
+    if identifier_list:
+        for one_identifier in identifier_list:
+            # NOT SUPPORTED one_identifier.get_use()
 
-        # NOT SUPPORTED one_identifier.get_system()
+            # NOT SUPPORTED one_identifier.get_type()
 
-        # TODO same for FSH
-        if (tmp := one_identifier.get_value()) and 'urn:oid:' in tmp.get_value():
-            the_identifier_list.append(tmp.get_value().replace('urn:oid:', ''))
+            # NOT SUPPORTED one_identifier.get_system()
 
-        # NOT SUPPORTED one_identifier.get_period()
+            # TODO same for FSH
+            if (tmp := one_identifier.get_value()) and 'urn:oid:' in tmp.get_value():
+                the_identifier_list.append(tmp.get_value().replace('urn:oid:', ''))
 
-        # NOT SUPPORTED one_identifier.get_assigner()
+            # NOT SUPPORTED one_identifier.get_period()
+
+            # NOT SUPPORTED one_identifier.get_assigner()
 
     return the_identifier_list
 
@@ -202,7 +206,7 @@ def get_experimental(self):
     """Return CodeSystem.experimental or ValueSet.experimental.
     """
     if tmp := self.get_experimental():
-        return tmp.get_value()
+        return pcam.parse_boolean(tmp.get_value(), "experimental")
     return None
 
 @pcam.trim_output
@@ -319,6 +323,36 @@ def get_copyright(self):
     if tmp := self.get_copyright():
         return tmp.get_value()
     return None
+
+def prof_add_profile(self, globals, canonical):
+    """Add the canonical to meta.profile of the resource, if it is not yet part of it.
+
+    self -- the resource, not a super() object
+    globals -- Dictionary implementing the calling module namespace.
+    """
+    the_profile = globals.get('canonicalSub')(value=canonical)
+    if not self.meta:
+        self.set_meta(globals.get('MetaSub')(profile=[the_profile]))
+    elif not any(one_profile == canonical for one_profile in self.get_profiles()):
+        self.meta.add_profile(the_profile)
+
+def prof_set_description(self, globals, description):
+    self.set_description(globals.get('markdownSub')(value=description))
+
+def prof_set_experimental(self, globals, experimental):
+    self.set_experimental(globals.get('booleanSub')(value=experimental))
+
+def prof_set_publisher(self, globals, publisher):
+    self.set_publisher(globals.get('stringSub')(value=publisher))
+
+def prof_add_default_contact(self, globals):
+    the_contact = globals.get('ContactDetailSub')()
+    the_contact.set_name(globals.get('stringSub')(value="Not specified"))
+    the_contact_point = globals.get('ContactPointSub')()
+    the_contact_point.set_system(globals.get('ContactPointSystemSub')(value="other"))
+    the_contact_point.set_value(globals.get('stringSub')(value="Not specified"))
+    the_contact.add_telecom(the_contact_point)
+    self.add_contact(the_contact)
 
 ####################################################################################
 #
@@ -447,8 +481,9 @@ def exporto(self, globals, fhir_resource):
     if tmp := self.get_status():
         fhir_resource.set_status(globals.get('PublicationStatusSub')(value=tmp))
 
-    if tmp := self.get_experimental():
-        fhir_resource.set_experimental(globals.get('booleanSub')(value=tmp))
+    if (tmp := self.get_experimental()) is not None:
+        bool_value = pcam.parse_boolean(tmp, "experimental")
+        fhir_resource.set_experimental(globals.get('booleanSub')(value=bool_value))
 
     if tmp := self.get_date():
         fhir_resource.set_date(globals.get('dateTimeSub')(value=tmp))
@@ -687,7 +722,7 @@ def exporto_extension(globals, fhir_target, pcam_source, extension_url, is_expan
     # in case no extensions could be written at all
     return False
 
-class FHIR4CsAndVs:
+class FHIR4CsVsCm:
     """Class serves as entrypoint for properly parsing and writing
     FHIR CodeSystem and ValueSet resources.
     """
@@ -703,9 +738,14 @@ class FHIR4CsAndVs:
         filename -- Name of the file to be parsed.
         """
         if 'CodeSystem-' in filename:
-            return f4cs.parse(filename)
+            fhir_res = f4cs.parse(filename)
+            return fhir_res
         elif 'ValueSet-' in filename:
-            return f4vs.parse(filename)
+            fhir_res = f4vs.parse(filename)
+            return fhir_res
+        elif 'ConceptMap-' in filename:
+            fhir_res = f4cm.parse(filename)
+            return fhir_res
         else:
             sys.exit('Filename does not comply with convention: either "CodeSystem-" or "ValueSet-"')
 
@@ -729,8 +769,10 @@ class FHIR4CsAndVs:
             f4cs.CodeSystem.exporto(input, outfile)
         elif resource == 'ValueSet':
             f4vs.ValueSet.exporto(input, outfile)
+        elif resource == 'ConceptMap':
+            f4cm.ConceptMap.exporto(input, outfile)
 
-class FHIR4CsAndVsJson():
+class FHIR4CsVsCmJson():
     """Class serves as entrypoint for properly parsing and writing
     FHIR CodeSystem and ValueSet resources as json.
     """
@@ -742,9 +784,14 @@ class FHIR4CsAndVsJson():
         import json
         with open(filename,'r') as f:
             if 'CodeSystem-' in filename:
-                return utils.parse_json(f4cs.supermod, json.load(f))
+                fhir_res = utils.parse_json(f4cs.supermod, json.load(f))
+                return fhir_res
             elif 'ValueSet-' in filename:
-                return utils.parse_json(f4vs.supermod, json.load(f))
+                fhir_res = utils.parse_json(f4vs.supermod, json.load(f))
+                return fhir_res
+            elif 'ConceptMap-' in filename:
+                fhir_res = utils.parse_json(f4cm.supermod, json.load(f))
+                return fhir_res
             else:
                 sys.exit('Filename does not comply with convention: either "CodeSystem-" or "ValueSet-"')
 
@@ -754,3 +801,6 @@ class FHIR4CsAndVsJson():
             f4cs.CodeSystem.exporto(input, outfile, json=True)
         elif resource == 'ValueSet':
             f4vs.ValueSet.exporto(input, outfile, json=True)
+        elif resource == 'ConceptMap':
+            f4cm.ConceptMap.exporto(input, outfile, json=True)
+        

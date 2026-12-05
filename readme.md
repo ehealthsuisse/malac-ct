@@ -15,6 +15,67 @@ This is the MArkup LAnguage Converter for Clinical Terminologies, short MaLaC-CT
   * "-CSSuppl4VS", "--CodeSystemSupplement4Valueset", action="store_true" (if param exists, it means true/create Zuppls), help="Creates a CodeSystem supplement for a ValueSet", required=False
   * "-appndProcTermTo", "--appendProcessedTerminologyTo", action='append', help="Appends the processed terminology to a given csv", required=False
   * "-incHierarchyExt4VS", "--includeHierarchyExtension4ValueSet", action='store_true' (if param exists, it means true/create hierarchies via Extensions in Valuesets), help="Includes the hierarchy extension wenn creating ValueSets", required=False
+## ConceptMaps
+MaLaC-CT converts FHIR R4 ConceptMaps from and to the spreadCT format `ConceptMap-<id>.1.spreadct.xlsx`. The resource type is detected by the file name prefix `ConceptMap-`. ConceptMaps are only supported in the formats `.1.spreadct.xlsx`, `.1.propcsv.xlsx`, `.1.propcsv.csv`, `.4.fhir.json` and `.4.fhir.xml`, every other format (FSH, ClaML, SVS, outdatedCSV) and the upload to a FHIR server are not supported for ConceptMaps.
+
+The workbook has two sheets, `meta` and `data`.
+
+### Sheet `meta`
+Two columns, the key in column A and the value in column B. Empty values and empty rows are ignored. The keys are the same as for CodeSystems and ValueSets (`resource`, `id`, `url`, `version`, `name`, `title`, `status`, `description`, `date`, `publisher`, `contact`, `identifier`, ...), except `content`, which only exists for CodeSystems. Additionally:
+
+| Key | Description |
+|---|---|
+| `sourceCanonical`, `targetCanonical` | `ConceptMap.sourceCanonical` and `ConceptMap.targetCanonical`, the value set scope of the map. They are independent of `group.source` and `group.target` and are neither derived from nor checked against them. |
+| `property` | Declaration of an R5 target property as `code\|uri\|description\|type`, e.g. `note\|\|\|string`. The type is one of `code`, `Coding`, `string`, `integer`, `boolean`, `dateTime`, `decimal`. |
+
+The `date` is a FHIR dateTime: `YYYY`, `YYYY-MM`, `YYYY-MM-DD` or `YYYY-MM-DDThh:mm:ss.sss+zz:zz`. A real Excel date cell is converted automatically, a text cell has to match the format exactly.
+
+### Sheet `data`
+The first row is the header, every further row is a mapping. Codes are always read as strings, so leading zeros are kept.
+
+| Column | Description |
+|---|---|
+| `group.source`, `group.target` | The CodeSystem URLs of a group. They are only stated in the first row of a group, empty cells in the following rows mean the same group, a new URL starts a new group. |
+| `element.code`, `element.display` | The source concept. An empty `element.code` with target data adds a further target (1:n) to the previous element. |
+| `target.equivalence / target.relationship` | The R4 `equivalence`: `relatedto`, `equivalent`, `equal`, `wider`, `subsumes`, `narrower`, `specializes`, `inexact`, `unmatched` or `disjoint`. |
+| `target.code`, `target.display`, `target.comment` | The target concept. `target.display` and `target.comment` are optional columns. |
+| `<property code>` (easy property) | Any other column is a target property: the header is the property code, the cell holds the value only. The type is taken from the `property` entry in `meta`, default is `string`. The column can be repeated for several values. A `Coding` is written as `system^version^code^display^userSelected`. |
+| `target.property` | Optional and repeatable alternative to easy properties: `code\|value\|type`, several entries in one cell separated by `;;`. |
+| `target.dependsOn` | Optional and repeatable: `property\|system\|value\|display` with exactly four parts, `property` and `value` are required, `system` and `display` may be empty. Several entries in one cell are separated by `;;`. |
+| `unmapped` | Optional, `mode\|code\|display\|url` with exactly four parts, the `mode` (`provided`, `fixed` or `other-map`) is required. `fixed` requires a `code`, `other-map` requires a `url`. It can be stated in any row of a group, but only once per group. |
+
+Headers starting with `group.`, `element.` or `target.` that are not listed above lead to an error. Errors name the sheet, the row and the column.
+
+### FHIR R4
+Only FHIR R4 is written. Elements that exist only in R5 are written with the cross-version extensions of the package `hl7.fhir.uv.xver-r5.r4`:
+
+* `target.property` as `http://hl7.org/fhir/5.0/StructureDefinition/extension-ConceptMap.group.element.target.property` on `ConceptMap.group.element.target`
+* the declaration of the used properties as `http://hl7.org/fhir/5.0/StructureDefinition/extension-ConceptMap.property` on `ConceptMap`
+* `unmapped.relationship` (only FHIR to FHIR) as modifier extension `http://hl7.org/fhir/5.0/StructureDefinition/extension-ConceptMap.group.unmapped.relationship` on `ConceptMap.group.unmapped`
+
+The package has to be available when validating the result. Converting FHIR to spreadCT is possible for every ConceptMap that only uses the elements above, a group with an `unmapped.relationship` leads to an error.
+
+## Profiles
+MaLaC-CT can check and complete a terminology according to a FHIR profile. Supported are `ShareableCodeSystem`, `ShareableValueSet` and `ShareableConceptMap`. The compliance is never active by default, without activation a terminology is converted unchanged.
+
+The compliance is activated for a resource by one of the following ways, both may be combined:
+
+* CLI argument `-prof`, repeatable. `-prof shareable` activates the Shareable profile that matches the resource type of the input. `-prof <canonical>` activates exactly this profile, a canonical for another resource type is ignored with a note. Every other value leads to an error.
+  * `http://hl7.org/fhir/StructureDefinition/shareablecodesystem`
+  * `http://hl7.org/fhir/StructureDefinition/shareablevalueset`
+  * `http://hl7.org/fhir/StructureDefinition/shareableconceptmap`
+* The canonical in `meta.profile` of the input: `meta.profile` in `.4.fhir.json` and `.4.fhir.xml`, an entry `profile` in the meta of propCSV and spreadCT, `* meta.profile` in FSH and a meta `profile` in ClaML. A canonical with a version suffix (e.g. `|4.0.1`) is not supported, a warning is printed and the compliance is not activated. A canonical that does not fit the resource type is not activated and leads to a warning.
+
+If a profile is active, the input is checked and completed before it is converted:
+
+| Resource | Profile | Missing, leads to a `ShareableCSVSError` | Defaults, if missing |
+|---|---|---|---|
+| CodeSystem | `shareablecodesystem` | `url`, `status`, `name`, `version`, at least one concept | `description` `-`, `experimental` `false`, `publisher` and `contact` `Not specified` |
+| ValueSet | `shareablevalueset` | `url`, `status`, `name`, `version`, at least one concept (or filter) | `description` `-`, `experimental` `false`, `publisher` and `contact` `Not specified` |
+| ConceptMap | `shareableconceptmap` | `url`, `version`, `title`, `status`, at least one group | `description` `-`, `experimental` `false` |
+
+The profile is added to `meta.profile` of the result. The argument `-ext` only activates data extensions on concepts (e.g. `ReplacedBy`, `ConceptOrder`) and never a profile.
+
 ## How to expand
 The easy expandability is given by descending from the prop_csv_and_master.py . All the getter, the parse and the exporto function should be implemented, to convert your new classification. Don't forget to add the new classification to the malac_ct.py argument handling!
 ## Class Diagramm

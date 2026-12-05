@@ -2,6 +2,7 @@ import argparse
 from datetime import datetime
 import sys
 import time
+import prof
 
 # malac directly convertable classes as dictionary with fileending as key, first element value with module and second element with official name
 listOClasses = {
@@ -18,13 +19,16 @@ listOClasses = {
     ".2.fsh":["fsh2", "Fsh2"],
     ".1.svsextelga.xml":["svsextelga", "SVSextELGA1Sub"],
     ".2.svsextelga.xml":["svsextelga", "SVSextELGA2Sub"],
-    ".4.fhir.xml":["fhir4_cs_and_vs", "FHIR4CsAndVs"],
-    ".4.fhir.json":["fhir4_cs_and_vs", "FHIR4CsAndVsJson"]
+    ".4.fhir.xml":["fhir4_cs_vs_cm", "FHIR4CsVsCm"],
+    ".4.fhir.json":["fhir4_cs_vs_cm", "FHIR4CsVsCmJson"]
     }
 listIClasses = listOClasses | {
     ".icd.mdb":["ext_aut", "BMGICD"],
     ".lkf.mdb":["ext_aut", "BMGLKF"]
     }
+
+# file endings that are supported for ConceptMaps, all other formats only support CodeSystems and ValueSets
+conceptMapSupportedClasses = [".1.propcsv.csv", ".1.propcsv.xlsx", ".1.spreadct.xlsx", ".4.fhir.xml", ".4.fhir.json"]
 
 # dictionary of extensions that may be activated by using the "-ext" parameter and specifying the corresponding canonical URL
 extensions_dict = {
@@ -33,8 +37,16 @@ extensions_dict = {
     "http://hl7.org/fhir/StructureDefinition/valueset-conceptOrder":["ext","ConceptOrder"]
     }
 
+def ext_argument(value):
+    """argparse type for -ext: only canonicals of the known extensions are allowed."""
+    if value in extensions_dict:
+        return value
+    if value in prof.PROFILE_REGISTRY:
+        raise argparse.ArgumentTypeError("'" + value + "' is a profile and not an extension, use -prof instead.")
+    raise argparse.ArgumentTypeError("unknown extension '" + value + "'. Allowed values: " + ", ".join(extensions_dict))
+
 descriptionText = "This is the MArkup LAnguage Converter for Clinical Terminologies, short MaLaC-CT. See arguments for more details."
-versionNumber = "5.1.0+20260617"
+versionNumber = "5.2.0+2026xxxx"
 
 def init_argparse() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=descriptionText)
@@ -66,7 +78,10 @@ def init_argparse() -> argparse.ArgumentParser:
         "-convTs", "--conversionTimestamp", help="Specify the conversion timestamp which is also used as expansion timestamp in case of value set resources.", required=False
     )
     parser.add_argument(
-        '-ext', '--extension', action='append', help='Specify the canonical URL of the FHIR extension that shall be activated.', required=False
+        '-ext', '--extension', action='append', type=ext_argument, help='Specify the canonical URL of the FHIR extension that shall be activated.', required=False
+    )
+    parser.add_argument(
+        '-prof', '--profile', action='append', type=prof.prof_argument, help="Activate the compliance with a FHIR profile. Use 'shareable' to activate the matching Shareable profile (ShareableCodeSystem, ShareableValueSet or ShareableConceptMap) of the processed resource, or specify the canonical URL of one profile. Profiles may also be activated by meta.profile of the input.", required=False
     )
     return parser
 
@@ -141,6 +156,11 @@ def main() -> None:
     # look at the name of the input file and load the classification,
     iClassValue,iClass = detectClassByEnding(args.input)
 
+    # ConceptMaps are only supported in a subset of the formats, see conceptMapSupportedClasses
+    isConceptMap = args.input.replace("\\", "/").rpartition("/")[2].startswith("ConceptMap-")
+    if isConceptMap and iClass not in conceptMapSupportedClasses:
+        sys.exit("A ConceptMap is only supported as input in the formats: " + ", ".join(conceptMapSupportedClasses) + ".")
+
     # management decision: no spreadct csvs
     # special handling of .data.1.spreadct.csv, check if *.meta.1.spreadct.csv exists
     #if iClass == ".data.1.spreadct.csv":
@@ -167,6 +187,9 @@ def main() -> None:
             if extension in extensions_dict:
                 input.activated_extension_dict[extension] = extensions_dict[extension]
 
+    # activate the requested profiles (-prof and meta.profile of the input) and apply their checks
+    prof.apply_shareable_compliance(input, args.profile)
+
     # append to all processedTerminology lists
     if args.appendProcessedTerminologyTo:
         input.processedTerminologies = args.appendProcessedTerminologyTo[0]
@@ -183,9 +206,14 @@ def main() -> None:
     # do the converting for every class known, or if fixed in output, once and break out the loop
     for oClass in listOClasses:
         if not args.input.endswith(oClass):
+            # without a fixed output, a ConceptMap is only converted into the supported formats
+            if isConceptMap and args.output == None and oClass not in conceptMapSupportedClasses:
+                continue
             oClassValue = listOClasses[oClass]
             if args.output != None: # overwrite output variables if there is an fixed output
                 oClassValue,oClass = detectClassByEnding(args.output)
+                if isConceptMap and oClass not in conceptMapSupportedClasses:
+                    sys.exit("A ConceptMap is only supported as output in the formats: " + ", ".join(conceptMapSupportedClasses) + ".")
             # does the same as 'from [modulename/iClass[0]] import [classname/iClass[1]] as outputClass]'
             oModule = __import__(oClassValue[0])
             outputClass = getattr(oModule, oClassValue[1])

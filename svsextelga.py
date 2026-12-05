@@ -192,7 +192,8 @@ class SVSextELGA1Sub(supermod.SVSextELGA2, pcam.PropCsvAndMaster):
     def get_publisher(self):
         if (tmp := self.get_verantw_Org()) and tmp != "":
             return tmp
-        return None
+        # a default of prof.py, if a profile is active
+        return getattr(self, 'publisher', None)
 
     @pcam.trim_output
     def get_contact(self):
@@ -204,7 +205,8 @@ class SVSextELGA1Sub(supermod.SVSextELGA2, pcam.PropCsvAndMaster):
             oneConPoi.system = pcam.ContactDetail.ContactPoint.ContactPointSystem.url
             oneConDet.telecom.append(oneConPoi)
             tempConDetS.append(oneConDet)
-        return tempConDetS
+        # a default of prof.py, if a profile is active
+        return tempConDetS or getattr(self, 'contact', [])
 
     # def get_usecontext(self):
     #     return None

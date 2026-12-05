@@ -25,7 +25,7 @@ from lxml import etree as etree_
 
 import fhir4_valueset_super as supermod
 import prop_csv_and_master as pcam
-import fhir4_cs_and_vs as f4csvs
+import fhir4_cs_vs_cm as f4csvscm
 import ext
 import ext_aut
 
@@ -84,87 +84,87 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
 
     @pcam.trim_output
     def get_id(self):
-        return f4csvs.get_id(super())
+        return f4csvscm.get_id(super())
 
     @pcam.trim_output
     def get_profiles(self):
-        return f4csvs.get_profiles(super())
+        return f4csvscm.get_profiles(super())
 
     @pcam.trim_output
     def get_implicitrules(self):
-        return f4csvs.get_implicitrules(super())
+        return f4csvscm.get_implicitrules(super())
 
     @pcam.trim_output
     def get_language(self):
-        return f4csvs.get_language(super())
+        return f4csvscm.get_language(super())
 
     @pcam.trim_output
     def get_text(self):
-        return f4csvs.get_text(super())
+        return f4csvscm.get_text(super())
 
     @pcam.trim_output
     def get_contained(self):
-        return f4csvs.get_contained(super())
+        return f4csvscm.get_contained(super())
 
     @pcam.trim_output
     def get_extension(self):
-        return f4csvs.get_extension(super())
+        return f4csvscm.get_extension(super())
 
     @pcam.trim_output
     def get_modifierextension(self):
-        return f4csvs.get_modifierextension(super())
+        return f4csvscm.get_modifierextension(super())
 
     @pcam.trim_output
     def get_url(self):
-        return f4csvs.get_url(super())
+        return f4csvscm.get_url(super())
 
     @pcam.trim_output
     def get_identifier(self):
-        return f4csvs.get_identifier(super())
+        return f4csvscm.get_identifier(super())
 
     @pcam.trim_output
     def get_version(self):
-        return f4csvs.get_version(super())
+        return f4csvscm.get_version(super())
 
     @pcam.trim_output
     def get_name(self):
-        return f4csvs.get_name(super())
+        return f4csvscm.get_name(super())
 
     @pcam.trim_output
     def get_title(self):
-        return f4csvs.get_title(super())
+        return f4csvscm.get_title(super())
 
     @pcam.trim_output
     def get_status(self):
-        return f4csvs.get_status(super())
+        return f4csvscm.get_status(super())
 
     @pcam.trim_output
     def get_experimental(self):
-        return f4csvs.get_experimental(super())
+        return f4csvscm.get_experimental(super())
 
     @pcam.trim_output
     def get_date(self):
-        return f4csvs.get_date(super())
+        return f4csvscm.get_date(super())
 
     @pcam.trim_output
     def get_publisher(self):
-        return f4csvs.get_publisher(super())
+        return f4csvscm.get_publisher(super())
 
     @pcam.trim_output
     def get_contact(self):
-        return f4csvs.get_contact(super())
+        return f4csvscm.get_contact(super())
 
     @pcam.trim_output
     def get_description(self):
-        return f4csvs.get_description(super())
+        return f4csvscm.get_description(super())
 
     @pcam.trim_output
     def get_usecontext(self):
-        return f4csvs.get_usecontext(super())
+        return f4csvscm.get_usecontext(super())
 
     @pcam.trim_output
     def get_jurisdiction(self):
-        return f4csvs.get_jurisdiction(super())
+        return f4csvscm.get_jurisdiction(super())
 
     @pcam.trim_output
     def get_immutable(self):
@@ -176,11 +176,11 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
 
     @pcam.trim_output
     def get_purpose(self):
-        return f4csvs.get_purpose(super())
+        return f4csvscm.get_purpose(super())
 
     @pcam.trim_output
     def get_copyright(self):
-        return f4csvs.get_copyright(super())
+        return f4csvscm.get_copyright(super())
 
     @pcam.trim_output
     def get_casesensitive(self):
@@ -388,8 +388,8 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
                     the_concept = pcam.VSConcept()
 
                     # read extensions
-                    f4csvs.parse_extension(the_concept, one_include)
-                    f4csvs.parse_extension(the_concept, one_concept)
+                    f4csvscm.parse_extension(the_concept, one_include)
+                    f4csvscm.parse_extension(the_concept, one_concept)
 
                     the_concept.system = the_include_system
                     the_concept.version = the_include_version
@@ -402,7 +402,7 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
                         the_concept.display = tmp.get_value()
 
                     if tmp := one_concept.get_designation():
-                        the_concept.designation = f4csvs.parse_concept_designation(tmp)
+                        the_concept.designation = f4csvscm.parse_concept_designation(tmp)
 
                     the_concept_list.append(the_concept)
 
@@ -492,8 +492,8 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
                     if tmp := one_contains.get_display():
                         the_concept.display = tmp.get_value()
                     if tmp := one_contains.get_designation():
-                        the_concept.designation = f4csvs.parse_concept_designation(tmp)
-                    f4csvs.parse_extension(the_concept, one_contains)
+                        the_concept.designation = f4csvscm.parse_concept_designation(tmp)
+                    f4csvscm.parse_extension(the_concept, one_contains)
 
                 # set the concept's level
                 the_concept.level = level
@@ -518,12 +518,28 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
                     the_concept.parent = parent
 
                 # read extension, if that url is already in the concept, delete all extensions with that same url
-                f4csvs.parse_extension(the_concept, one_contains, delete_extensions_in_target_with_same_urls=True)
+                f4csvscm.parse_extension(the_concept, one_contains, delete_extensions_in_target_with_same_urls=True)
 
                 the_from_expand_sorted_list.append(the_concept)
                 # if one_contains contains a list of contains go into recursion
                 if tmp := one_contains.get_contains():
                     self.parse_expansion_contains_information(level+1, tmp, concept_code_dict, the_from_expand_sorted_list, the_concept)
+
+    # used by prof.py to complete the metadata, if a profile is active
+    def prof_add_profile(self, canonical):
+        f4csvscm.prof_add_profile(self, globals(), canonical)
+
+    def prof_set_description(self, description):
+        f4csvscm.prof_set_description(self, globals(), description)
+
+    def prof_set_experimental(self, experimental):
+        f4csvscm.prof_set_experimental(self, globals(), experimental)
+
+    def prof_set_publisher(self, publisher):
+        f4csvscm.prof_set_publisher(self, globals(), publisher)
+
+    def prof_add_default_contact(self):
+        f4csvscm.prof_add_default_contact(self, globals())
 
     def exporto(self, outfile, json=False):
         """Write information to a FHIR ValueSet.
@@ -537,7 +553,7 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
         valueset = ValueSet()
 
         # export general metadata
-        f4csvs.exporto(self, globals(), valueset)
+        f4csvscm.exporto(self, globals(), valueset)
 
         if tmp := self.get_immutable():
             valueset.set_immutable(booleanSub(value = tmp))
@@ -579,7 +595,7 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
                 valueset.set_expansion(the_expansion)
 
         # export profiles this late because it may depend on the actual application of an extension if a profile may be added or not
-        f4csvs.exporto_profiles(self, globals(), valueset)
+        f4csvscm.exporto_profiles(self, globals(), valueset)
 
         # export the FHIR ValueSet resource to the outfile
         if json:
@@ -666,11 +682,11 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
                     the_include.set_version(stringSub(value=the_version))
                 the_system_dict[system_key] = the_include
                 # export SystemOid extension
-                if not f4csvs.exporto_extension(globals(), the_include, one_concept, ext_aut.SystemOid.extension_canonical):
+                if not f4csvscm.exporto_extension(globals(), the_include, one_concept, ext_aut.SystemOid.extension_canonical):
                     # add the extension if it has been explicitly activated
                     if ext_aut.SystemOid.extension_canonical in self.activated_extension_dict:
                         ext_aut.SystemOid.add_extension(one_concept, self.gainOidFromCanonical(the_system))
-                        if f4csvs.exporto_extension(globals(), the_include, one_concept, ext_aut.SystemOid.extension_canonical):
+                        if f4csvscm.exporto_extension(globals(), the_include, one_concept, ext_aut.SystemOid.extension_canonical):
                             self.applied_extension_list.append(ext_aut.SystemOid.extension_canonical)
             else:
                 the_include = the_system_dict[system_key]
@@ -692,10 +708,10 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
                     the_concept.set_display(stringSub(value=tmp))
 
                 if tmp := one_concept.designation:
-                    the_concept.set_designation(f4csvs.exporto_concept_designation(globals(), ValueSet_DesignationSub, tmp))
+                    the_concept.set_designation(f4csvscm.exporto_concept_designation(globals(), ValueSet_DesignationSub, tmp))
 
                 # export conceptOrder extension
-                f4csvs.exporto_extension(globals(), the_concept, one_concept, ext.ConceptOrder.extension_canonical)
+                f4csvscm.exporto_extension(globals(), the_concept, one_concept, ext.ConceptOrder.extension_canonical)
 
                 the_include.add_concept(the_concept)
             # if one_concept has got filters they will be transformed into ValueSet_Filter (i.e. ValueSet.compose.include.filter or ValueSet.compose.exclude.filter)
@@ -741,14 +757,14 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
                     the_concept.set_system(uriSub(value=one_system))
 
                     # export SystemOid extension
-                    if not f4csvs.exporto_extension(globals(), the_concept, one_concept, ext_aut.SystemOid.extension_canonical):
+                    if not f4csvscm.exporto_extension(globals(), the_concept, one_concept, ext_aut.SystemOid.extension_canonical):
                         # add the extension if it has been explicitly activated
                         if ext_aut.SystemOid.extension_canonical in self.activated_extension_dict:
                             ext_aut.SystemOid.add_extension(one_concept, self.gainOidFromCanonical(one_system))
-                            if f4csvs.exporto_extension(globals(), the_concept, one_concept, ext_aut.SystemOid.extension_canonical):
+                            if f4csvscm.exporto_extension(globals(), the_concept, one_concept, ext_aut.SystemOid.extension_canonical):
                                 self.applied_extension_list.append(ext_aut.SystemOid.extension_canonical)
                     # export conceptOrder extension
-                    f4csvs.exporto_extension(globals(), the_concept, one_concept, ext.ConceptOrder.extension_canonical, is_expansion=True)
+                    f4csvscm.exporto_extension(globals(), the_concept, one_concept, ext.ConceptOrder.extension_canonical, is_expansion=True)
 
                 if tmp := one_concept.abstract:
                     the_concept.set_abstract(booleanSub(value=tmp))
@@ -776,7 +792,7 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
                     the_concept.set_display(stringSub(value=tmp))
 
                 if tmp := one_concept.designation:
-                    the_concept.set_designation(f4csvs.exporto_concept_designation(globals(), ValueSet_DesignationSub, tmp))
+                    the_concept.set_designation(f4csvscm.exporto_concept_designation(globals(), ValueSet_DesignationSub, tmp))
 
                 # if one_concept contains any members a recursion will be started
                 if tmp := one_concept.member:
