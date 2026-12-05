@@ -241,7 +241,7 @@ class ClaML3Sub(supermod.ClaML3, pcam.PropCsvAndMaster):
     def get_filter(self):
         retArr = []
         for oneMeta in self.get_Classification()[0].get_Meta():
-            if oneMeta.get_name == 'filter':
+            if oneMeta.get_name() == 'filter':
                 oneFilter = pcam.Filter()
                 oneFilter.code = oneMeta.get_value().split('|')[0]
                 oneFilter.description = oneMeta.get_value().split('|')[1]
@@ -254,7 +254,7 @@ class ClaML3Sub(supermod.ClaML3, pcam.PropCsvAndMaster):
     def get_property(self):
         retArr = []
         for oneMeta in self.get_Classification()[0].get_Meta():
-            if oneMeta.get_name == 'property':
+            if oneMeta.get_name() == 'property':
                 oneProperty = pcam.Filter()
                 oneProperty.code = oneMeta.get_value().split('|')[0]
                 oneProperty.uri = oneMeta.get_value().split('|')[1]
@@ -307,7 +307,7 @@ class ClaML3Sub(supermod.ClaML3, pcam.PropCsvAndMaster):
             retArr = []
             for oneClass in self.get_Classification()[0].get_class():
                 theConcept = None
-                theConcept = pcam.CSConcept
+                theConcept = pcam.CSConcept()
                 theConcept.code = oneClass.get_code()
                 for oneRubric in oneClass.get_Rubric():
                     if oneRubric.get_kind() == "preferred":
