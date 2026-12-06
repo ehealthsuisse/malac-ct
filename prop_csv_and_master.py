@@ -47,18 +47,81 @@ def check_for_duplicates(tempConcept, conceptList, check_parent_by="parent"):
                     if hasattr(tempConcept, "system") and hasattr(concept, "system") and concept.system == tempConcept.system:
                         raise DuplicateConceptError(f"Duplicate concept code found: {tempConcept.code}")
 
-def trim_output(func):
-    """strips/trims strings and list of strings"""
-    def wrapper(*args, **kwargs):
-        result = func(*args, **kwargs)
-        
-        if isinstance(result, str):
-            return result.strip() if result else ""
-        elif isinstance(result, list):
-            return [item.strip() if isinstance(item, str) else item 
-                    for item in result]
-        return result
-    return wrapper
+# zero width space/non-joiner/joiner, word joiner and BOM, invisible and without meaning inside short texts
+INVISIBLE_CHARS_REGEX = re.compile("[\u200b\u200c\u200d\u2060\ufeff]")
+WHITESPACE_REGEX = re.compile(r"\s+")
+# remaining control characters (category Cc) that are not whitespace
+CONTROL_CHARS_REGEX = re.compile("[\x00-\x08\x0e-\x1b\x7f-\x84\x86-\x9f]")
+
+def normalize_text(value, collapse=True):
+    """strips/trims a string, and if collapse is True, additionally replaces every whitespace sequence
+    (including \\r, \\n, \\t, NBSP, U+2028/2029) by a single space and removes invisible and control characters.
+    Everything that is not a string is returned unchanged."""
+    if not isinstance(value, str):
+        return value
+    if not collapse:
+        return value.strip()
+    value = INVISIBLE_CHARS_REGEX.sub("", value)
+    value = WHITESPACE_REGEX.sub(" ", value).strip()
+    return CONTROL_CHARS_REGEX.sub("", value)
+
+def trim_output(func=None, *, collapse=False):
+    """strips/trims strings and list of strings, usable as @trim_output and as @trim_output(collapse=True).
+    With collapse=True inner whitespace sequences are normalized as well, see normalize_text()."""
+    def decorator(inner_func):
+        def wrapper(*args, **kwargs):
+            result = inner_func(*args, **kwargs)
+
+            if isinstance(result, str):
+                return normalize_text(result, collapse) if result else ""
+            elif isinstance(result, list):
+                return [normalize_text(item, collapse) for item in result]
+            return result
+        return wrapper
+    return decorator(func) if func is not None else decorator
+
+def normalize_concept(concept):
+    """normalizes the human readable texts of a CSConcept/VSConcept in place:
+    display and designation.value are collapsed, definition and string properties are only trimmed"""
+    concept.display = normalize_text(getattr(concept, "display", None))
+    if hasattr(concept, "definition"):
+        concept.definition = normalize_text(concept.definition, collapse=False)
+    for one_designation in getattr(concept, "designation", None) or []:
+        one_designation.value = normalize_text(getattr(one_designation, "value", None))
+    for one_property in getattr(concept, "property", None) or []:
+        if getattr(one_property, "type", None) == PropertyCodeType.string and isinstance(one_property.value, str):
+            one_property.value = normalize_text(one_property.value, collapse=False)
+
+def normalize_group(group):
+    """normalizes the display texts of a CMGroup (element.display, target.display, unmapped.display) in place"""
+    for one_element in getattr(group, "element", None) or []:
+        one_element.display = normalize_text(getattr(one_element, "display", None))
+        for one_target in getattr(one_element, "target", None) or []:
+            one_target.display = normalize_text(getattr(one_target, "display", None))
+    if getattr(group, "unmapped", None) is not None:
+        group.unmapped.display = normalize_text(getattr(group.unmapped, "display", None))
+
+def normalize_list_output(normalize_item):
+    """creates a decorator for getters that return a list of concepts or groups. The items are normalized in place
+    once per list object, so a repeated call of the getter does not iterate the whole list again.
+    Has to be placed below @trim_output, because that one returns a new list on every call."""
+    def decorator(func):
+        def wrapper(self, *args, **kwargs):
+            result = func(self, *args, **kwargs)
+            if isinstance(result, list) and result:
+                marker_name = "_normalized_by_" + normalize_item.__name__
+                done = getattr(self, marker_name, None)
+                if done is None or done[0] is not result or done[1] != len(result):
+                    for one_item in result:
+                        normalize_item(one_item)
+                    # the list itself is kept as reference, so its id can not be reused by another list
+                    setattr(self, marker_name, (result, len(result)))
+            return result
+        return wrapper
+    return decorator
+
+normalize_concepts_output = normalize_list_output(normalize_concept)
+normalize_groups_output = normalize_list_output(normalize_group)
 
 # FHIR dateTime, see https://hl7.org/fhir/R4/datatypes.html#dateTime
 FHIR_DATETIME_REGEX = re.compile(
@@ -907,11 +970,11 @@ class PropCsvAndMaster():
     def get_version(self):
         return self.version if hasattr(self,"version") else None
 
-    @trim_output
+    @trim_output(collapse=True)
     def get_name(self):
         return self.name if hasattr(self,"name") else None
 
-    @trim_output
+    @trim_output(collapse=True)
     def get_title(self):
         return self.title if hasattr(self,"title") else None
 
@@ -963,7 +1026,7 @@ class PropCsvAndMaster():
     def get_date(self):
         return self.date if hasattr(self,"date") else None
 
-    @trim_output
+    @trim_output(collapse=True)
     def get_publisher(self):
         return self.publisher if hasattr(self,"publisher") else None
 
@@ -1041,10 +1104,12 @@ class PropCsvAndMaster():
         return tmp
 
     @trim_output
+    @normalize_concepts_output
     def get_concept(self):
         return self.concept if hasattr(self,"concept") else None
 
     @trim_output
+    @normalize_groups_output
     def get_group(self):
         return self.group if hasattr(self, "group") else None
 

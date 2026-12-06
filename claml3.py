@@ -150,11 +150,11 @@ class ClaML3Sub(supermod.ClaML3, pcam.PropCsvAndMaster):
         return self.get_Classification()[0].get_Title()[0].get_version()
 
     # todo: only override functions that are different to claml2
-    @pcam.trim_output
+    @pcam.trim_output(collapse=True)
     def get_name(self):
         return self.get_Classification()[0].get_Title()[0].get_name()
 
-    @pcam.trim_output
+    @pcam.trim_output(collapse=True)
     def get_title(self):
         return self.get_Classification()[0].get_Title()[0].get_valueOf_()
 
@@ -170,7 +170,7 @@ class ClaML3Sub(supermod.ClaML3, pcam.PropCsvAndMaster):
     def get_date(self):
         return self.get_Classification()[0].get_Identifier()[0].get_date()
 
-    @pcam.trim_output
+    @pcam.trim_output(collapse=True)
     def get_publisher(self):
         return self.get_Classification()[0].get_Authors().get_Author()[0].get_name()
 
@@ -287,6 +287,7 @@ class ClaML3Sub(supermod.ClaML3, pcam.PropCsvAndMaster):
         return get_Meta_with_name(self,'modifierExtension')
 
     @pcam.trim_output
+    @pcam.normalize_concepts_output
     def get_concept(self):
         if hasattr(self, "concept") and self.concept:
             return self.concept

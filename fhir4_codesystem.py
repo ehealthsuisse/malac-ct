@@ -118,11 +118,11 @@ class CodeSystem(supermod.CodeSystem, pcam.PropCsvAndMaster):
     def get_version(self):
         return f4csvscm.get_version(super())
 
-    @pcam.trim_output
+    @pcam.trim_output(collapse=True)
     def get_name(self):
         return f4csvscm.get_name(super())
 
-    @pcam.trim_output
+    @pcam.trim_output(collapse=True)
     def get_title(self):
         return f4csvscm.get_title(super())
 
@@ -138,7 +138,7 @@ class CodeSystem(supermod.CodeSystem, pcam.PropCsvAndMaster):
     def get_date(self):
         return f4csvscm.get_date(super())
 
-    @pcam.trim_output
+    @pcam.trim_output(collapse=True)
     def get_publisher(self):
         return f4csvscm.get_publisher(super())
 
@@ -321,6 +321,7 @@ class CodeSystem(supermod.CodeSystem, pcam.PropCsvAndMaster):
         return None
 
     @pcam.trim_output
+    @pcam.normalize_concepts_output
     def get_concept(self):
         """Process CodeSystem.concept and return a list of pcam.VSConcept.
 

@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - #64 Explicit Parsing of experimental values
 - #10 The metadata `date` is now validated against the FHIR dateTime format (`YYYY`, `YYYY-MM`, `YYYY-MM-DD` or `YYYY-MM-DDThh:mm:ss.sss+zz:zz`) and kept as given for CodeSystems, ValueSets and ConceptMaps. A real Excel date cell is converted to a FHIR dateTime with time and UTC offset, a text cell has to match the FHIR format exactly. Other text formats, e.g. `dd.mm.yyyy`, now lead to an error naming the cell.
+- #23 Normalization of short human readable texts: in all input formats `display` and `designation.value` of concepts, `element.display`, `target.display` and `unmapped.display` of ConceptMaps and the metadata `name`, `title` and `publisher` are trimmed, every sequence of whitespace (e.g. line feeds, carriage returns, tabs, no-break spaces) is replaced by a single space and invisible or control characters (e.g. zero width space, BOM) are removed. `definition` and properties of the type `string` are only trimmed. Long texts like `description`, `purpose` and `copyright` as well as `code`, `id`, `url`, `version` and `system` are not normalized. Terminologies without such characters are converted exactly as before.
 
 ## [5.1.0+20260617]
 
