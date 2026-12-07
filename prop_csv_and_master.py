@@ -61,9 +61,10 @@ def normalize_text(value, collapse=True):
         return value
     if not collapse:
         return value.strip()
+    # remove invisible and control characters first, so that the trim afterwards also catches whitespace that was only separated from the text by them
     value = INVISIBLE_CHARS_REGEX.sub("", value)
-    value = WHITESPACE_REGEX.sub(" ", value).strip()
-    return CONTROL_CHARS_REGEX.sub("", value)
+    value = CONTROL_CHARS_REGEX.sub("", value)
+    return WHITESPACE_REGEX.sub(" ", value).strip()
 
 def trim_output(func=None, *, collapse=False):
     """strips/trims strings and list of strings, usable as @trim_output and as @trim_output(collapse=True).
