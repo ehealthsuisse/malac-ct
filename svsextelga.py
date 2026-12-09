@@ -112,7 +112,7 @@ class SVSextELGA1Sub(supermod.SVSextELGA2, pcam.PropCsvAndMaster):
     def get_name(self):
         return (re.sub(r'[^A-Za-z0-9\-]+', '', super(SVSextELGA1Sub,self).get_name().replace(" ","-").replace("_","-").replace("--","-").replace("---","-").replace("--","-"))).strip("-").lower()
 
-    @pcam.trim_output
+    @pcam.trim_output(collapse=True)
     def get_title(self):
         return super(SVSextELGA1Sub,self).get_displayName()
 
@@ -188,7 +188,7 @@ class SVSextELGA1Sub(supermod.SVSextELGA2, pcam.PropCsvAndMaster):
     def get_date(self):
         return str(self.get_effectiveDate())
 
-    @pcam.trim_output
+    @pcam.trim_output(collapse=True)
     def get_publisher(self):
         if (tmp := self.get_verantw_Org()) and tmp != "":
             return tmp
@@ -261,6 +261,7 @@ class SVSextELGA1Sub(supermod.SVSextELGA2, pcam.PropCsvAndMaster):
     #     return None
 
     @pcam.trim_output
+    @pcam.normalize_concepts_output
     def get_concept(self):
         if hasattr(self, "concept") and self.concept:
             return self.concept

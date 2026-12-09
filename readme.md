@@ -76,6 +76,17 @@ If a profile is active, the input is checked and completed before it is converte
 
 The profile is added to `meta.profile` of the result. The argument `-ext` only activates data extensions on concepts (e.g. `ReplacedBy`, `ConceptOrder`) and never a profile.
 
+## Text normalization
+Human readable short texts are cleaned in every input format before they are written, so that line feeds, carriage returns, tabs or other whitespace inside a `display` or `name` do not end up in the generated files:
+
+| Field | Handling |
+|---|---|
+| `display` and `designation.value` of concepts, `element.display`, `target.display` and `unmapped.display` of ConceptMaps, metadata `name`, `title` and `publisher` | Leading and trailing whitespace is removed, every whitespace sequence (including `\r`, `\n`, `\t`, no-break space and U+2028/U+2029) is replaced by a single space, invisible and control characters (zero width space, BOM, ...) are removed. `"Example\n  Name "` becomes `"Example Name"`. |
+| `definition`, properties of the type `string` | Only leading and trailing whitespace is removed, inner line breaks are kept. |
+| `description`, `purpose`, `copyright` and all other texts | Only leading and trailing whitespace is removed, because these texts can be Markdown with intended line breaks. |
+| `code`, `id`, `url`, `version`, `system` | Only leading and trailing whitespace is removed, because they identify a resource or a concept. |
+
+The normalization is always active and independent of `-ext` or the Shareable profiles. Terminologies without such characters are converted exactly as before. For a new classification the getter of the metadata can be decorated with `@trim_output(collapse=True)`, the getters `get_concept` and `get_group` with `@normalize_concepts_output` and `@normalize_groups_output` (below `@trim_output`), see prop_csv_and_master.py.
 ## How to expand
 The easy expandability is given by descending from the prop_csv_and_master.py . All the getter, the parse and the exporto function should be implemented, to convert your new classification. Don't forget to add the new classification to the malac_ct.py argument handling!
 ## Class Diagramm

@@ -199,7 +199,7 @@ class ClaML2Sub(supermod.ClaML2, pcam.PropCsvAndMaster):
         return (re.sub(r'[^A-Za-z0-9\-]+', '', self.get_Title().get_name().replace(" ","-").replace("_","-").replace("--","-").replace("---","-").replace("--","-"))).strip("-").lower()
 
     # primär: meta.titleLong / sekundär: title.name)
-    @pcam.trim_output
+    @pcam.trim_output(collapse=True)
     def get_title(self):
         if temp_title_long := get_Meta_with_name(self,'titleLong'):
             return temp_title_long
@@ -226,7 +226,7 @@ class ClaML2Sub(supermod.ClaML2, pcam.PropCsvAndMaster):
                 tmp = get_Meta_with_name(self,'insert_ts')[0:10]
         return tmp
 
-    @pcam.trim_output
+    @pcam.trim_output(collapse=True)
     def get_publisher(self):
         author_name_list = []
         if authors := self.get_Authors():
@@ -433,6 +433,7 @@ class ClaML2Sub(supermod.ClaML2, pcam.PropCsvAndMaster):
 
     # todo use get_concept also for claml3
     @pcam.trim_output
+    @pcam.normalize_concepts_output
     def get_concept(self):
         if hasattr(self, "concept") and self.concept:
             return self.concept

@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - #24 ClaML3: `get_Meta_with_name` compared the method `get_name` instead of its result, so no meta value and no resource type was found. The getters `get_status`, `get_publisher` and `get_contact` no longer fail, if the identifier or the authors are missing, and `get_contact` returns contact details like the other formats.
+- #23 Normalization of short human readable texts: in all input formats `display` and `designation.value` of concepts, `element.display`, `target.display` and `unmapped.display` of ConceptMaps and the metadata `name`, `title` and `publisher` are trimmed, every sequence of whitespace (e.g. line feeds, carriage returns, tabs, no-break spaces) is replaced by a single space and invisible or control characters (e.g. zero width space, BOM) are removed. `definition` and properties of the type `string` are only trimmed. Long texts like `description`, `purpose` and `copyright` as well as `code`, `id`, `url`, `version` and `system` are not normalized. Terminologies without such characters are converted exactly as before.
 
 ## [5.1.0+20260617]
 
