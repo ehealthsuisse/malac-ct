@@ -54,6 +54,28 @@ Only FHIR R4 is written. Elements that exist only in R5 are written with the cro
 * `unmapped.relationship` (only FHIR to FHIR) as modifier extension `http://hl7.org/fhir/5.0/StructureDefinition/extension-ConceptMap.group.unmapped.relationship` on `ConceptMap.group.unmapped`
 
 The package has to be available when validating the result. Converting FHIR to spreadCT is possible for every ConceptMap that only uses the elements above, a group with an `unmapped.relationship` leads to an error.
+
+## Profiles
+MaLaC-CT can check and complete a terminology according to a FHIR profile. Supported are `ShareableCodeSystem`, `ShareableValueSet` and `ShareableConceptMap`. The compliance is never active by default, without activation a terminology is converted unchanged.
+
+The compliance is activated for a resource by one of the following ways, both may be combined:
+
+* CLI argument `-prof`, repeatable. `-prof shareable` activates the Shareable profile that matches the resource type of the input. `-prof <canonical>` activates exactly this profile, a canonical for another resource type is ignored with a note. Every other value leads to an error.
+  * `http://hl7.org/fhir/StructureDefinition/shareablecodesystem`
+  * `http://hl7.org/fhir/StructureDefinition/shareablevalueset`
+  * `http://hl7.org/fhir/StructureDefinition/shareableconceptmap`
+* The canonical in `meta.profile` of the input: `meta.profile` in `.4.fhir.json` and `.4.fhir.xml`, an entry `profile` in the meta of propCSV and spreadCT, `* meta.profile` in FSH and a meta `profile` in ClaML. A canonical with a version suffix (e.g. `|4.0.1`) is not supported, a warning is printed and the compliance is not activated. A canonical that does not fit the resource type is not activated and leads to a warning.
+
+If a profile is active, the input is checked and completed before it is converted:
+
+| Resource | Profile | Missing, leads to a `ShareableCSVSError` | Defaults, if missing |
+|---|---|---|---|
+| CodeSystem | `shareablecodesystem` | `url`, `status`, `name`, `version`, at least one concept | `description` `-`, `experimental` `false`, `publisher` and `contact` `Not specified` |
+| ValueSet | `shareablevalueset` | `url`, `status`, `name`, `version`, at least one concept (or filter) | `description` `-`, `experimental` `false`, `publisher` and `contact` `Not specified` |
+| ConceptMap | `shareableconceptmap` | `url`, `version`, `title`, `status`, at least one group | `description` `-`, `experimental` `false` |
+
+The profile is added to `meta.profile` of the result. The argument `-ext` only activates data extensions on concepts (e.g. `ReplacedBy`, `ConceptOrder`) and never a profile.
+
 ## Text normalization
 Human readable short texts are cleaned in every input format before they are written, so that line feeds, carriage returns, tabs or other whitespace inside a `display` or `name` do not end up in the generated files:
 

@@ -12,7 +12,7 @@ class ReplacedBy():
             the_element.extension = []
 
         the_extension = pcam.Extension()
-        the_extension.url = ConceptOrder.extension_canonical
+        the_extension.url = ReplacedBy.extension_canonical
         the_extension.value = pcam.Coding(string)
         the_extension.type = pcam.ExtensionType.coding
 

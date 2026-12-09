@@ -206,7 +206,7 @@ def get_experimental(self):
     """Return CodeSystem.experimental or ValueSet.experimental.
     """
     if tmp := self.get_experimental():
-        return tmp.get_value()
+        return pcam.parse_boolean(tmp.get_value(), "experimental")
     return None
 
 @pcam.trim_output
@@ -324,38 +324,35 @@ def get_copyright(self):
         return tmp.get_value()
     return None
 
-def ensure_shareable_profile_compliance(rootObj, canonical_shareable_profile, mod):
-    if rootObj.get_name() is None:
-        raise pcam.ShareableCSVSError("name")
-    if rootObj.get_version() is None:
-        raise pcam.ShareableCSVSError("version")
-    if rootObj.get_url() is None:
-        raise pcam.ShareableCSVSError("url")
-    if rootObj.get_status() is None:
-        raise pcam.ShareableCSVSError("status")
-    if rootObj.get_resource() == "CodeSystem" and not rootObj.get_concept():
-        raise pcam.ShareableCSVSError("concept")
-    if rootObj.get_description() is None or rootObj.get_description().strip() == "":
-        rootObj.set_description(mod.markdownSub(value="-"))
-    if rootObj.get_experimental() is None:
-        rootObj.set_experimental(mod.booleanSub(value=False))
-    if rootObj.publisher is None:
-        rootObj.set_publisher(mod.stringSub(value="Not specified"))
-    if not rootObj.contact:
-        the_contact = mod.ContactDetailSub()
-        the_contact.set_name(mod.stringSub(value="Not specified"))
-        the_contact_point = mod.ContactPointSub()
-        the_contact_point.set_system(mod.ContactPointSystemSub(value="other"))
-        the_contact_point.set_value(mod.stringSub(value="Not specified"))
-        the_contact.add_telecom(the_contact_point)
-        rootObj.add_contact(the_contact)
+def prof_add_profile(self, globals, canonical):
+    """Add the canonical to meta.profile of the resource, if it is not yet part of it.
 
-    shareable_profile = mod.canonicalSub(value=canonical_shareable_profile)
-    if not (tmp := rootObj.meta):
-        rootObj.set_meta(mod.MetaSub(profile=[shareable_profile]))
-    else:
-        if not any(profile == canonical_shareable_profile for profile in rootObj.get_profiles()):
-            rootObj.meta.add_profile(shareable_profile)
+    self -- the resource, not a super() object
+    globals -- Dictionary implementing the calling module namespace.
+    """
+    the_profile = globals.get('canonicalSub')(value=canonical)
+    if not self.meta:
+        self.set_meta(globals.get('MetaSub')(profile=[the_profile]))
+    elif not any(one_profile == canonical for one_profile in self.get_profiles()):
+        self.meta.add_profile(the_profile)
+
+def prof_set_description(self, globals, description):
+    self.set_description(globals.get('markdownSub')(value=description))
+
+def prof_set_experimental(self, globals, experimental):
+    self.set_experimental(globals.get('booleanSub')(value=experimental))
+
+def prof_set_publisher(self, globals, publisher):
+    self.set_publisher(globals.get('stringSub')(value=publisher))
+
+def prof_add_default_contact(self, globals):
+    the_contact = globals.get('ContactDetailSub')()
+    the_contact.set_name(globals.get('stringSub')(value="Not specified"))
+    the_contact_point = globals.get('ContactPointSub')()
+    the_contact_point.set_system(globals.get('ContactPointSystemSub')(value="other"))
+    the_contact_point.set_value(globals.get('stringSub')(value="Not specified"))
+    the_contact.add_telecom(the_contact_point)
+    self.add_contact(the_contact)
 
 ####################################################################################
 #
@@ -485,7 +482,7 @@ def exporto(self, globals, fhir_resource):
         fhir_resource.set_status(globals.get('PublicationStatusSub')(value=tmp))
 
     if (tmp := self.get_experimental()) is not None:
-        bool_value = tmp if isinstance(tmp, bool) else tmp.strip().lower() == "true"
+        bool_value = pcam.parse_boolean(tmp, "experimental")
         fhir_resource.set_experimental(globals.get('booleanSub')(value=bool_value))
 
     if tmp := self.get_date():
@@ -742,16 +739,12 @@ class FHIR4CsVsCm:
         """
         if 'CodeSystem-' in filename:
             fhir_res = f4cs.parse(filename)
-            ensure_shareable_profile_compliance(fhir_res, "http://hl7.org/fhir/StructureDefinition/shareablecodesystem", f4cs)
             return fhir_res
         elif 'ValueSet-' in filename:
             fhir_res = f4vs.parse(filename)
-            ensure_shareable_profile_compliance(fhir_res, "http://hl7.org/fhir/StructureDefinition/shareablevalueset", f4vs)
             return fhir_res
         elif 'ConceptMap-' in filename:
             fhir_res = f4cm.parse(filename)
-            # TODO needing a shareable for conceptMap?
-            # ensure_shareable_profile_compliance(fhir_res, "http://hl7.org/fhir/StructureDefinition/shareablevalueset", f4vs)
             return fhir_res
         else:
             sys.exit('Filename does not comply with convention: either "CodeSystem-" or "ValueSet-"')
@@ -792,16 +785,12 @@ class FHIR4CsVsCmJson():
         with open(filename,'r') as f:
             if 'CodeSystem-' in filename:
                 fhir_res = utils.parse_json(f4cs.supermod, json.load(f))
-                ensure_shareable_profile_compliance(fhir_res, "http://hl7.org/fhir/StructureDefinition/shareablecodesystem", f4cs)
                 return fhir_res
             elif 'ValueSet-' in filename:
                 fhir_res = utils.parse_json(f4vs.supermod, json.load(f))
-                ensure_shareable_profile_compliance(fhir_res, "http://hl7.org/fhir/StructureDefinition/shareablevalueset", f4vs)
                 return fhir_res
             elif 'ConceptMap-' in filename:
                 fhir_res = utils.parse_json(f4cm.supermod, json.load(f))
-                # TODO needing a shareable for conceptMap?
-                # ensure_shareable_profile_compliance(fhir_res, "http://hl7.org/fhir/StructureDefinition/shareablevalueset", f4vs)
                 return fhir_res
             else:
                 sys.exit('Filename does not comply with convention: either "CodeSystem-" or "ValueSet-"')

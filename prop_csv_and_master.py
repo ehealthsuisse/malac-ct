@@ -22,10 +22,6 @@ class ParentingBy(enum.Enum):
 class DuplicateConceptError(Exception):
     pass
 
-class ShareableCSVSError(Exception):
-    def __init__(self, keyword):
-        super().__init__(f"Terminology is not compliant with the Profile ShareableCodeSystem/ShareableValueSet, missing element : '{keyword}'")
-
 def get_full_path(concept):
     path = []
     current = concept
@@ -124,6 +120,21 @@ def normalize_list_output(normalize_item):
 normalize_concepts_output = normalize_list_output(normalize_concept)
 normalize_groups_output = normalize_list_output(normalize_group)
 
+def parse_boolean(value, element_name):
+    """returns a real boolean for 'true' and 'false' (any case, trimmed), and None for None or an empty string.
+    FHIR only knows the literals true and false, so every format has to deliver a boolean to the common data structure."""
+    if value is None or isinstance(value, bool):
+        return value
+    normalized_value = str(value).strip().lower()
+    if normalized_value == "":
+        return None
+    if normalized_value == "true":
+        return True
+    if normalized_value == "false":
+        return False
+    import sys
+    sys.exit("Invalid boolean value '" + str(value) + "' for " + element_name + ": expected true or false.")
+
 # FHIR dateTime, see https://hl7.org/fhir/R4/datatypes.html#dateTime
 FHIR_DATETIME_REGEX = re.compile(
     r'([0-9]([0-9]([0-9][1-9]|[1-9]0)|[1-9]00)|[1-9]000)'
@@ -156,7 +167,7 @@ class PropCsvAndMaster():
         self.version = None
         self.name = None
         self.title = None
-        self.status = None
+        self.status = Status
         self.description = None
         self.content = Content
         self.implicitrules = None
@@ -166,9 +177,9 @@ class PropCsvAndMaster():
         self.extension = None
         self.modifierextension = None
         self.identifier = []
-        self.experimental = False
+        self.experimental = None
         self.date = None
-        self.publisher = "Not specified"
+        self.publisher = None
         self.contact = []
         self.usecontext = []
         self.jurisdiction = []
@@ -271,7 +282,7 @@ class PropCsvAndMaster():
                                 )
                             elif date_value:
                                 self.date = str(date_value).strip()
-                        if 'experimental' == metaObj: self.experimental = metaList[1][i].strip().lower() == "true"
+                        if 'experimental' == metaObj: self.experimental = parse_boolean(metaList[1][i], "experimental")
                         if 'publisher' == metaObj: self.publisher = metaList[1][i]
                         if metaObj.startswith('contact'):
                             # append contact if not None
@@ -320,9 +331,6 @@ class PropCsvAndMaster():
                                 + ": unmapped is not defined in the meta sheet, use the column 'unmapped' "
                                 "(mode|code|display|url) in sheet 'data' instead."
                             )
-
-                    # shareable profile compliance:
-                    self.ensure_shareable_profile_compliance()
 
                     if file_style is FileStyle.spreadCT:
                         csvfile.close()
@@ -489,9 +497,6 @@ class PropCsvAndMaster():
 
                         for one_concept in self.concept:
                             self.add_children_to_CS_concept(concept_dict, one_concept)
-                    # check concept length for shareable profile compliance
-                    if self.resource != Resource.ConceptMap and (self.concept is None or len(self.concept) == 0):
-                        raise ShareableCSVSError("concept")
             except UnicodeDecodeError:
                 print(" (because of some DecodeError, this terminology will be read again in utf-8 instead of cp1252)")
                 return PropCsvAndMaster.__init__(self, inFile, encoding='utf-8')
@@ -896,26 +901,27 @@ class PropCsvAndMaster():
 
             self.cm_current_element.target.append(target)
 
-    # check metadata compliance for shareable profiles
-    def ensure_shareable_profile_compliance(self):
-        canonical_shareable_profile = None
-        if self.resource not in (Resource.CodeSystem, Resource.ValueSet, Resource.ConceptMap):
-            raise ShareableCSVSError("resource")
-        if self.resource == self.resource.CodeSystem:
-            canonical_shareable_profile = "http://hl7.org/fhir/StructureDefinition/shareablecodesystem"
-        elif self.resource == self.resource.ValueSet:
-            canonical_shareable_profile = "http://hl7.org/fhir/StructureDefinition/shareablevalueset"
-        if self.url is None: raise ShareableCSVSError("url")
-        if self.version is None: raise ShareableCSVSError("version")
-        if self.name is None: raise ShareableCSVSError("name")
-        if self.status is None: raise ShareableCSVSError("status")
-        # description default "-", experimental default False, publisher default "Not specified"
-        if self.description is None or self.description.strip() == "":
-            self.description = "-"
-        if len(self.contact) == 0:
-            self.contact.append(ContactDetail.from_string("|other^Not specified^^^^"))
-        if canonical_shareable_profile is not None and canonical_shareable_profile not in self.profiles:
-            self.profiles.append(canonical_shareable_profile)
+    # following methods are used by prof.py to complete the metadata, if a profile is active.
+    # formats that do not keep their metadata in the attributes of this class have to overwrite them.
+    def prof_add_profile(self, canonical):
+        if not hasattr(self, 'profiles'):
+            self.profiles = []
+        if canonical not in self.profiles:
+            self.profiles.append(canonical)
+
+    def prof_set_description(self, description):
+        self.description = description
+
+    def prof_set_experimental(self, experimental):
+        self.experimental = experimental
+
+    def prof_set_publisher(self, publisher):
+        self.publisher = publisher
+
+    def prof_add_default_contact(self):
+        if not hasattr(self, 'contact'):
+            self.contact = []
+        self.contact.append(ContactDetail.from_string("|other^Not specified^^^^"))
 
     def retrieve_level_of_VS_concept(self, concept):
         if tmp_parent := concept.parent:
@@ -1345,7 +1351,7 @@ class PropCsvAndMaster():
         if tmp := self.get_identifier():
             for oneIdentifier in tmp:
                 csv_meta.append(("identifier",oneIdentifier))
-        if (tmp := self.get_experimental()) is not None: csv_meta.append(("experimental",tmp))
+        if (tmp := self.get_experimental()) is not None: csv_meta.append(("experimental",str(tmp).lower()))
         if tmp := self.get_date(): csv_meta.append(("date",tmp))
         if tmp := self.get_publisher(): csv_meta.append(("publisher",tmp))
         if tmp := self.get_contact():
