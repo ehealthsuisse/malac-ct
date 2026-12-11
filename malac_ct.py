@@ -48,6 +48,10 @@ def ext_argument(value):
 descriptionText = "This is the MArkup LAnguage Converter for Clinical Terminologies, short MaLaC-CT. See arguments for more details."
 versionNumber = "5.2.0+2026xxxx"
 
+def default_conversion_timestamp():
+    """Timestamp of the conversion, it is also the expansion timestamp of a ValueSet."""
+    return datetime.now().strftime("%Y-%m-%dT%X.0000Z")
+
 def init_argparse() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=descriptionText)
     parser.add_argument(
@@ -206,10 +210,14 @@ def main() -> None:
     # activate the requested profiles (-prof and meta.profile of the input) and apply their checks
     prof.apply_shareable_compliance(input, args.profile)
 
+    # the expansion timestamp of a ValueSet is needed in any case, not only to append to the processed terminologies
+    timestamp = args.conversionTimestamp if args.conversionTimestamp else default_conversion_timestamp()
+    if not getattr(input, "metadata_change_timestamp", None):
+        input.metadata_change_timestamp = timestamp
+
     # append to all processedTerminology lists
     if args.appendProcessedTerminologyTo:
         input.processedTerminologies = args.appendProcessedTerminologyTo[0]
-        timestamp = args.conversionTimestamp if args.conversionTimestamp else datetime.now().strftime("%Y-%m-%dT%X.0000Z")
         for csv2AppendTo in args.appendProcessedTerminologyTo:
             timestamp = input.appendMetaDataTo(csv2AppendTo, timestamp)
 

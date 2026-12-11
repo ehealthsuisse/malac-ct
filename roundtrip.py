@@ -205,6 +205,10 @@ def prepare_input(input_path, fhir_ig_url=None, extensions=None, cli_prof=None, 
     if processed_terminologies is not None:
         prepared.processedTerminologies = processed_terminologies
 
+    # like malac_ct.main: the timestamp of the conversion is also the expansion timestamp of a ValueSet
+    if not getattr(prepared, "metadata_change_timestamp", None):
+        prepared.metadata_change_timestamp = malac_ct.default_conversion_timestamp()
+
     if 'CodeSystem-' in prepared.filename:
         prepared.sortConceptsExpandStyle()
     elif 'ValueSet-' in prepared.filename:

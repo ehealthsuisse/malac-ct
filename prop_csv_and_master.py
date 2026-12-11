@@ -408,14 +408,14 @@ class PropCsvAndMaster():
                                         tempFilter.value = filterElements[2]
                                         tempConcept.filter = tempFilter # this is not a list!
                                     elif 'abstract' == headingList[i]:
-                                        if row[i].lower() == "true" or "yes" or "1":
+                                        if row[i].strip().lower() in ("true", "yes", "1"):
                                             tempConcept.abstract = True
                                     elif 'inactive' == headingList[i]:
-                                        if row[i].lower() == "true" or "yes" or "1":
+                                        if row[i].strip().lower() in ("true", "yes", "1"):
                                             tempConcept.inactive = True
                                             self.inactive = True
                                     elif 'exclude' == headingList[i]:
-                                        if row[i].lower() == "true" or "yes" or "1":
+                                        if row[i].strip().lower() in ("true", "yes", "1"):
                                             tempConcept.exclude = True
                                     elif 'extension' == headingList[i]:
                                         tempConcept.extension.append(Extension(row[i]))
@@ -1108,7 +1108,24 @@ class PropCsvAndMaster():
             tmp = self.property
         if self.get_resource() == "CodeSystem":
             tmp = self.appendAdditionalConceptProperties(tmp)
+        elif self.get_resource() == "ConceptMap":
+            tmp = self.appendAdditionalTargetProperties(tmp)
         return tmp
+
+    def appendAdditionalTargetProperties(self, declaredProperties):
+        """Return the declared ConceptMap properties and, in order of first occurrence, the ones that are only used in a target.
+        The declared list itself is not changed.
+        """
+        allProperties = list(declaredProperties)
+        knownCodes = {oneProperty.code for oneProperty in allProperties}
+        for oneGroup in self.get_group() or []:
+            for oneElement in oneGroup.element:
+                for oneTarget in oneElement.target:
+                    for oneUsedProperty in oneTarget.property:
+                        if oneUsedProperty.code not in knownCodes:
+                            knownCodes.add(oneUsedProperty.code)
+                            allProperties.append(Property(code=oneUsedProperty.code, type=PropertyCodeType(oneUsedProperty.type)))
+        return allProperties
 
     @trim_output
     @normalize_concepts_output
@@ -1365,7 +1382,7 @@ class PropCsvAndMaster():
                 csv_meta.append(("jurisdiction",oneJurisdiction))
         if tmp := self.get_purpose(): csv_meta.append(("purpose",tmp))
         if tmp := self.get_copyright(): csv_meta.append(("copyright",tmp))
-        if tmp := self.get_immutable(): csv_meta.append(("immutable",tmp))
+        if (tmp := parse_boolean(self.get_immutable(), "immutable")) is not None: csv_meta.append(("immutable",str(tmp).lower()))
         if tmp := self.get_lockeddate(): csv_meta.append(("lockedDate",tmp))
         if tmp := self.get_inactive(): csv_meta.append(("inactive",tmp))
         if (tmp := parse_boolean(self.get_casesensitive(), "caseSensitive")) is not None: csv_meta.append(("caseSensitive",str(tmp).lower()))
@@ -1374,7 +1391,8 @@ class PropCsvAndMaster():
         if (tmp := parse_boolean(self.get_compositional(), "compositional")) is not None: csv_meta.append(("compositional",str(tmp).lower()))
         if (tmp := parse_boolean(self.get_versionneeded(), "versionNeeded")) is not None: csv_meta.append(("versionNeeded",str(tmp).lower()))
         if tmp := self.get_supplements(): csv_meta.append(("supplements",tmp))
-        if tmp := self.get_count(): csv_meta.append(("count",tmp))
+        # count is a field of the CodeSystem only, a ValueSet read from FHIR does not have it either
+        if self.get_resource() == "CodeSystem" and (tmp := self.get_count()): csv_meta.append(("count",tmp))
         if tmp := self.get_filter():
             for oneFilter in tmp:
                 csv_meta.append(("filter",oneFilter.code+"|"+oneFilter.description+"|"+oneFilter.operator+"|"+oneFilter.value))

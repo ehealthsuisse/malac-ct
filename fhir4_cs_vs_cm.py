@@ -134,6 +134,9 @@ def get_identifier(self):
     even if there is more information available. See http://www.hl7.org/fhir/datatypes.html#Identifier
     """
     identifier_list = self.get_identifier()
+    # ConceptMap.identifier has the cardinality 0..1 in FHIR R4, so there is a single Identifier instead of a list
+    if identifier_list is not None and not isinstance(identifier_list, list):
+        identifier_list = [identifier_list]
     the_identifier_list = []
 
     # A resource without identifiers may return None instead of an empty list.
@@ -523,7 +526,11 @@ def exporto(self, globals, fhir_resource):
 
             # NOT SUPPORTED the_identifier.set_assigner()
 
-            fhir_resource.add_identifier(the_identifier)
+            if hasattr(fhir_resource, "add_identifier"):
+                fhir_resource.add_identifier(the_identifier)
+            elif not fhir_resource.get_identifier():
+                # ConceptMap.identifier has the cardinality 0..1 in FHIR R4, so only the first identifier can be written
+                fhir_resource.set_identifier(the_identifier)
 
     if tmp := self.get_version():
         fhir_resource.set_version(globals.get('stringSub')(value=tmp))
