@@ -31,9 +31,11 @@ def test_check_keeps_the_input_and_writes_the_artefacts(tmp_path, monkeypatch, c
 
     _run_main(monkeypatch, "-i", str(input_file), "-o", str(tmp_path / "CodeSystem-minimal.4.fhir.json"))
 
+    out = capsys.readouterr().out
     assert input_file.read_bytes() == before
     assert (tmp_path / "CodeSystem-minimal.roundtrip").is_dir()
-    assert "Round trip of" in capsys.readouterr().out
+    assert "Round trip of" in out
+    assert "@@" not in out
 
 
 @needs_git
@@ -42,7 +44,7 @@ def test_roundtrip_dir_is_used(tmp_path, monkeypatch):
     artefacts = tmp_path / "artefacts"
 
     _run_main(monkeypatch, "-i", str(input_file), "-o", str(tmp_path / "CodeSystem-minimal.4.fhir.json"),
-              "-roundtripDir", str(artefacts))
+              "-rtDir", str(artefacts))
 
     assert (artefacts / "CodeSystem-minimal.normalize.diff").is_file()
     assert not (tmp_path / "CodeSystem-minimal.roundtrip").exists()
@@ -53,17 +55,51 @@ def test_rewrite_input_overwrites_the_input(tmp_path, monkeypatch, capsys):
     input_file = _copy(MINIMAL, tmp_path)
     before = input_file.read_bytes()
 
-    _run_main(monkeypatch, "-i", str(input_file), "-o", str(tmp_path / "CodeSystem-minimal.4.fhir.json"), "-rewriteInput")
+    _run_main(monkeypatch, "-i", str(input_file), "-o", str(tmp_path / "CodeSystem-minimal.4.fhir.json"), "-rtI")
+    out = capsys.readouterr().out
 
-    assert " rewritten: " in capsys.readouterr().out
+    assert " rewritten: " in out
+    assert "@@" not in out
     assert input_file.read_bytes() != before
     assert b'"count"' in input_file.read_bytes()
 
 
 @needs_git
+def test_rewrite_input_prints_the_diff_on_request(tmp_path, monkeypatch, capsys):
+    input_file = _copy(MINIMAL, tmp_path)
+
+    _run_main(monkeypatch, "-i", str(input_file), "-o", str(tmp_path / "CodeSystem-minimal.4.fhir.json"), "-rtI", "-rtPrint")
+    out = capsys.readouterr().out
+
+    assert " rewritten: " in out
+    assert "@@" in out
+    assert '"count"' in out
+
+
+@needs_git
+def test_print_shows_the_diffs_of_the_formats(tmp_path, monkeypatch, capsys):
+    input_file = _copy(RICH, tmp_path)
+
+    _run_main(monkeypatch, "-i", str(input_file), "-o", str(tmp_path / "CodeSystem-maximal.4.fhir.json"), "-rtPrint")
+    out = capsys.readouterr().out
+
+    assert "@@" in out
+    assert '"contained"' in out
+
+
+@needs_git
+def test_print_shows_no_changes_of_the_input_without_rewrite(tmp_path, monkeypatch, capsys):
+    input_file = _copy(MINIMAL, tmp_path)
+
+    _run_main(monkeypatch, "-i", str(input_file), "-o", str(tmp_path / "CodeSystem-minimal.4.fhir.json"), "-rtPrint")
+
+    assert "@@" not in capsys.readouterr().out
+
+
+@needs_git
 def test_rewritten_input_is_not_changed_again(tmp_path, monkeypatch, capsys):
     input_file = _copy(MINIMAL, tmp_path)
-    arguments = ["-i", str(input_file), "-o", str(tmp_path / "CodeSystem-minimal.4.fhir.json"), "-rewriteInput"]
+    arguments = ["-i", str(input_file), "-o", str(tmp_path / "CodeSystem-minimal.4.fhir.json"), "-rtI"]
     _run_main(monkeypatch, *arguments)
     rewritten = input_file.read_bytes()
     shutil.rmtree(tmp_path / "CodeSystem-minimal.roundtrip")
@@ -81,7 +117,9 @@ def test_rewrite_input_is_blocked_by_differences(tmp_path, monkeypatch, capsys):
     input_file = _copy(RICH, tmp_path)
     before = input_file.read_bytes()
 
-    _run_main(monkeypatch, "-i", str(input_file), "-o", str(tmp_path / "CodeSystem-maximal.4.fhir.json"), "-rewriteInput")
+    _run_main(monkeypatch, "-i", str(input_file), "-o", str(tmp_path / "CodeSystem-maximal.4.fhir.json"), "-rtI")
+    out = capsys.readouterr().out
 
     assert input_file.read_bytes() == before
-    assert "Input not rewritten" in capsys.readouterr().out
+    assert "Input not rewritten" in out
+    assert "@@" not in out

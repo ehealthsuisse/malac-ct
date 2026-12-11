@@ -90,7 +90,10 @@ def init_argparse() -> argparse.ArgumentParser:
         '-rtDir', '--roundtripDirectory', help="the directory for the artefacts of the round trip check, default is a directory <name>.roundtrip next to the output or the input, that only remains if there are differences.", required=False
     )
     parser.add_argument(
-        '-rtSkip', '--roundtripSkip', action='store_true', help="Do not run the round trip check after the conversion. The check shows what a conversion loses, but it takes a lot of time for large terminologies. It can not be used together with -roundtripInput.", required=False
+        '-rtSkip', '--roundtripSkip', action='store_true', help="Do not run the round trip check after the conversion. The check shows what a conversion loses, but it takes a lot of time for large terminologies. It can not be used together with -rtI.", required=False
+    )
+    parser.add_argument(
+        '-rtPrint', '--roundtripPrint', action='store_true', help="Print the content of the diffs of the round trip check on the console: the differences of every format and, if -rtI rewrites the input, the changes made to the input. It can not be used together with -rtSkip.", required=False
     )
     return parser
 
@@ -160,7 +163,9 @@ def main() -> None:
     parser = init_argparse()
     args = parser.parse_args()
     if args.roundtripSkip and args.roundtripInput:
-        parser.error("-roundtripInput needs the round trip check, it can not be used together with -roundtripSkip.")
+        parser.error("-rtI (--roundtripInput) needs the round trip check, it can not be used together with -rtSkip (--roundtripSkip).")
+    if args.roundtripPrint and args.roundtripSkip:
+        parser.error("-rtPrint (--roundtripPrint) prints the result of the round trip check, it can not be used together with -rtSkip (--roundtripSkip).")
 
     print("converted "+args.input+" to")
 
@@ -248,7 +253,7 @@ def main() -> None:
         try:
             import roundtrip
             roundtrip.check_input(input, args.input, written_outputs, args.argumentLanguage, args.includeHierarchyExtension4ValueSet,
-                                args.roundtripDirectory, args.output, args.roundtripInput)
+                                args.roundtripDirectory, args.output, args.roundtripInput, args.roundtripPrint)
         except (Exception, SystemExit) as error:
             print("WARNING: the round trip check failed: " + str(error.code if isinstance(error, SystemExit) else error), file=sys.stderr)
 

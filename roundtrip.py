@@ -337,7 +337,7 @@ def gate_ending(input_ending):
     return ".1.propcsv.csv" if input_ending in FHIR_ENDINGS else ".4.fhir.json"
 
 
-def _rewrite_input(result, input_path, gate):
+def _rewrite_input(result, input_path, gate, print_diff=False):
     """Overwrite the input with A0, if A0 could be written and the round trip over the gate format shows no difference.
     Returns the message for the console."""
     if result.a0_error:
@@ -356,12 +356,17 @@ def _rewrite_input(result, input_path, gate):
         return "Input not rewritten, because the round trip does not change it."
 
     shutil.copyfile(result.a0_file, input_path)
-    return ("Input " + str(input_path) + " rewritten: " + str(result.normalize_diff.added) + " lines added, "
-            + str(result.normalize_diff.removed) + " lines removed, see " + str(result.normalize_diff.diff_file))
+    message = ("Input " + str(input_path) + " rewritten: " + str(result.normalize_diff.added) + " lines added, "
+               + str(result.normalize_diff.removed) + " lines removed, see " + str(result.normalize_diff.diff_file))
+    if not print_diff:
+        return message
+    # the changes made to the input are shown on the console on request
+    diff_text = result.normalize_diff.diff_file.read_text(encoding="utf-8", errors="replace").rstrip()
+    return message + "\n" + diff_text
 
 
 def check_input(prepared_input, input_path, written_outputs, argument_language=None, include_hierarchy_ext=False,
-                directory=None, fixed_output=None, rewrite_input=False):
+                directory=None, fixed_output=None, rewrite_input=False, print_diff=False):
     """Round trip check as it is called by malac_ct.main after the conversion, and optional rewrite of the input.
 
     prepared_input -- the parsed input as it was exported by malac_ct.main
@@ -371,6 +376,7 @@ def check_input(prepared_input, input_path, written_outputs, argument_language=N
     directory -- directory for the artefacts, default is <name>.roundtrip next to the fixed output or, without one, next to the input
     fixed_output -- the output given by -o
     rewrite_input -- overwrite the input with the input written again, if the round trip over gate_ending shows no difference
+    print_diff -- print the content of the diffs on the console: of every format and, if the input is rewritten, of the changes made to the input
 
     The directory is only kept, if there is a difference or an error, an own default directory is removed otherwise.
     """
@@ -397,18 +403,18 @@ def check_input(prepared_input, input_path, written_outputs, argument_language=N
 
     was_clean = result.is_clean
     if rewrite_input:
-        print(_rewrite_input(result, input_path, gate))
+        print(_rewrite_input(result, input_path, gate, print_diff))
 
     if was_clean:
         if not directory and not work_dir_existed:
             shutil.rmtree(work_dir, ignore_errors=True)
         print("Round trip check: no differences")
     else:
-        print(format_report(result))
+        print(format_report(result, print_diff))
     return result
 
 
-def format_report(result):
+def format_report(result, print_diff=False):
     """Human readable summary of a RoundTripResult."""
     lines = ["Round trip of " + str(result.input_file) + " (artefacts in " + str(result.work_dir) + ")"]
     if result.skipped_reason:
@@ -431,6 +437,8 @@ def format_report(result):
             lines.append("  " + check.ending + ": ERROR " + check.error)
         else:
             lines.append("  " + check.ending + ": A0 vs. A1 " + describe(check.diff))
+            if print_diff and check.diff is not None and not check.diff.identical:
+                lines.append(check.diff.diff_file.read_text(encoding="utf-8", errors="replace").rstrip())
     return "\n".join(lines)
 
 
