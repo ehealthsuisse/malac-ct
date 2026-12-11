@@ -556,7 +556,7 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
         # export general metadata
         f4csvscm.exporto(self, globals(), valueset)
 
-        if tmp := self.get_immutable():
+        if (tmp := pcam.parse_boolean(self.get_immutable(), "immutable")) is not None:
             valueset.set_immutable(booleanSub(value = tmp))
 
         the_compose = None

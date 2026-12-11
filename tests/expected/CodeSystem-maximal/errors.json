@@ -1,0 +1,8 @@
+{
+  ".1.fsh": "re-import B: ValueError",
+  ".1.outdatedcsv.csv": "re-import B: AttributeError",
+  ".2.claml.xml": "re-import B: IndexError",
+  ".2.fsh": "re-import B: ValueError",
+  ".2.outdatedcsv.csv": "re-import B: AttributeError",
+  ".3.claml.xml": "re-import B: AttributeError"
+}

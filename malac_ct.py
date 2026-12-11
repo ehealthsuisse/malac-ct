@@ -48,6 +48,10 @@ def ext_argument(value):
 descriptionText = "This is the MArkup LAnguage Converter for Clinical Terminologies, short MaLaC-CT. See arguments for more details."
 versionNumber = "5.2.0+2026xxxx"
 
+def default_conversion_timestamp():
+    """Timestamp of the conversion, it is also the expansion timestamp of a ValueSet."""
+    return datetime.now().strftime("%Y-%m-%dT%X.0000Z")
+
 def init_argparse() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=descriptionText)
     parser.add_argument(
@@ -82,6 +86,18 @@ def init_argparse() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         '-prof', '--profile', action='append', type=prof.prof_argument, help="Activate the compliance with a FHIR profile. Use 'shareable' to activate the matching Shareable profile (ShareableCodeSystem, ShareableValueSet or ShareableConceptMap) of the processed resource, or specify the canonical URL of one profile. Profiles may also be activated by meta.profile of the input.", required=False
+    )
+    parser.add_argument(
+        '-rtI', '--roundtripInput', action='store_true', help="Overwrite the input with the input written again in its own format (e.g. trimmed and sorted), if the round trip check over .4.fhir.json (for FHIR inputs over .1.propcsv.csv) shows no difference.", required=False
+    )
+    parser.add_argument(
+        '-rtDir', '--roundtripDirectory', help="the directory for the artefacts of the round trip check, default is a directory <name>.roundtrip next to the output or the input, that only remains if there are differences.", required=False
+    )
+    parser.add_argument(
+        '-rtSkip', '--roundtripSkip', action='store_true', help="Do not run the round trip check after the conversion. The check shows what a conversion loses, but it takes a lot of time for large terminologies. It can not be used together with -rtI.", required=False
+    )
+    parser.add_argument(
+        '-rtPrint', '--roundtripPrint', action='store_true', help="Print the content of the diffs of the round trip check on the console: the differences of every format and, if -rtI rewrites the input, the changes made to the input. It can not be used together with -rtSkip.", required=False
     )
     return parser
 
@@ -150,6 +166,10 @@ def main() -> None:
 
     parser = init_argparse()
     args = parser.parse_args()
+    if args.roundtripSkip and args.roundtripInput:
+        parser.error("-rtI (--roundtripInput) needs the round trip check, it can not be used together with -rtSkip (--roundtripSkip).")
+    if args.roundtripPrint and args.roundtripSkip:
+        parser.error("-rtPrint (--roundtripPrint) prints the result of the round trip check, it can not be used together with -rtSkip (--roundtripSkip).")
 
     print("converted "+args.input+" to")
 
@@ -190,10 +210,14 @@ def main() -> None:
     # activate the requested profiles (-prof and meta.profile of the input) and apply their checks
     prof.apply_shareable_compliance(input, args.profile)
 
+    # the expansion timestamp of a ValueSet is needed in any case, not only to append to the processed terminologies
+    timestamp = args.conversionTimestamp if args.conversionTimestamp else default_conversion_timestamp()
+    if not getattr(input, "metadata_change_timestamp", None):
+        input.metadata_change_timestamp = timestamp
+
     # append to all processedTerminology lists
     if args.appendProcessedTerminologyTo:
         input.processedTerminologies = args.appendProcessedTerminologyTo[0]
-        timestamp = args.conversionTimestamp if args.conversionTimestamp else datetime.now().strftime("%Y-%m-%dT%X.0000Z")
         for csv2AppendTo in args.appendProcessedTerminologyTo:
             timestamp = input.appendMetaDataTo(csv2AppendTo, timestamp)
 
@@ -202,6 +226,9 @@ def main() -> None:
         input.sortConceptsExpandStyle()
     elif 'ValueSet-' in input.filename:
         input.sort_VS_concepts_by_conceptOrder()
+
+    # the written outputs are needed for the round trip check
+    written_outputs = {}
 
     # do the converting for every class known, or if fixed in output, once and break out the loop
     for oClass in listOClasses:
@@ -219,13 +246,24 @@ def main() -> None:
             outputClass = getattr(oModule, oClassValue[1])
 
             # open a new file and export to output file
-            with open(args.output if args.output else args.input.replace(iClass,oClass), 'w', newline='', encoding='utf-8') as outfile:
+            output_path = args.output if args.output else args.input.replace(iClass,oClass)
+            with open(output_path, 'w', newline='', encoding='utf-8') as outfile:
                 startFormat = time.time()
                 outputClass.exporto(input, outfile, outputClass, args.argumentLanguage, args.includeHierarchyExtension4ValueSet)
                 print("*"+oClass+" (in "+str(round(time.time()-startFormat,3))+" seconds)")
+            written_outputs[oClass] = output_path
 
             if args.output != None: # if there is an fixed output, do the loop just once
                 break
+
+    # round trip check of the input and optional rewrite of the input, it must never break the conversion
+    if not args.roundtripSkip:
+        try:
+            import roundtrip
+            roundtrip.check_input(input, args.input, written_outputs, args.argumentLanguage, args.includeHierarchyExtension4ValueSet,
+                                args.roundtripDirectory, args.output, args.roundtripInput, args.roundtripPrint)
+        except (Exception, SystemExit) as error:
+            print("WARNING: the round trip check failed: " + str(error.code if isinstance(error, SystemExit) else error), file=sys.stderr)
 
     if args.uploadToAdditionalFHIRServer:
         for addlServer in args.uploadToAdditionalFHIRServer:
