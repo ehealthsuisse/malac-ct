@@ -1,7 +1,7 @@
 # MaLaC-CT - Markup Language Converter for Clinical Terminologies
 This is the MArkup LAnguage Converter for Clinical Terminologies, short MaLaC-CT. Accepted and automaticly detected input and output classes are right now ClaML 2.0.0 with a file ending \".2.claml.xml\", ClaML 3.0.0 with a file ending \".3.claml.xml\", HL7 FHIR Shorthand 1.3.0 with a file ending \".1.fsh\", HL7 FHIR Shorthand 2.0.0 with a file ending \".2.fsh\", a predefined CSV with a file ending \".1.propcsv.csv\", a legacy CSV with a file ending \".1.outdatedcsv.csv\" and a legacy SVS with a file ending \".1.svsextelga.xml\". Additionally gofsh and sushi can be used to convert from and to a \".4.fhir.json\" or \".4.fhir.xml\", see arguments. Also, FHIR server credentials can be given, to directly convert json to xml or xml to json and to directly upload the result, see arguments.
 ## How to use
-* malac_ct.py -i INPUT-FILE-PATH -o OUTPUT-FILE-PATH -oclass OUTPUT-CLASSIFICATION [-argsLang OUTPUT-LANGUAGE] [-sushi] [-gofsh] [j2xServer URL-TO-SERVER] [j2xUser USER-FOR-SERVER] [j2xPw PASSWORD-FOR-SERVER] [-up] [-url HOME-ADRESS-OF-RESOURCE] [-CSSupplVS] {-appndProcTermTo PROCTERM-CSV-PATH} [-incHierarchyExt4VS]
+* malac_ct.py -i INPUT-FILE-PATH -o OUTPUT-FILE-PATH -oclass OUTPUT-CLASSIFICATION [-argsLang OUTPUT-LANGUAGE] [-sushi] [-gofsh] [j2xServer URL-TO-SERVER] [j2xUser USER-FOR-SERVER] [j2xPw PASSWORD-FOR-SERVER] [-up] [-url HOME-ADRESS-OF-RESOURCE] [-CSSupplVS] {-appndProcTermTo PROCTERM-CSV-PATH} [-incHierarchyExt4VS] [-rtI] [-rtDir DIRECTORY] [-rtSkip] [-rtPrint]
   * "-i", "--input", help='the input file, classification is detected automaticly', required=True
   * "-o", "--output", help='the output file, if none is given MaLaC-CT will convert into all other known formats.', required=False
   * "-argsLang", "--argumentLanguage", help='the language element for the output classification', required=False
@@ -15,6 +15,10 @@ This is the MArkup LAnguage Converter for Clinical Terminologies, short MaLaC-CT
   * "-CSSuppl4VS", "--CodeSystemSupplement4Valueset", action="store_true" (if param exists, it means true/create Zuppls), help="Creates a CodeSystem supplement for a ValueSet", required=False
   * "-appndProcTermTo", "--appendProcessedTerminologyTo", action='append', help="Appends the processed terminology to a given csv", required=False
   * "-incHierarchyExt4VS", "--includeHierarchyExtension4ValueSet", action='store_true' (if param exists, it means true/create hierarchies via Extensions in Valuesets), help="Includes the hierarchy extension wenn creating ValueSets", required=False
+  * "-rtI", "--roundtripInput", action='store_true', help="Overwrite the input with the input written again in its own format (e.g. trimmed and sorted), if the round trip check over .4.fhir.json (for FHIR inputs over .1.propcsv.csv) shows no difference.", required=False
+  * "-rtDir", "--roundtripDirectory", help="the directory for the artefacts of the round trip check, default is a directory <name>.roundtrip next to the output or the input, that only remains if there are differences.", required=False
+  * "-rtSkip", "--roundtripSkip", action='store_true', help="Do not run the round trip check after the conversion. It can not be used together with -rtI.", required=False
+  * "-rtPrint", "--roundtripPrint", action='store_true', help="Print the content of the diffs of the round trip check on the console. It can not be used together with -rtSkip.", required=False
 ## ConceptMaps
 MaLaC-CT converts FHIR R4 ConceptMaps from and to the spreadCT format `ConceptMap-<id>.1.spreadct.xlsx`. The resource type is detected by the file name prefix `ConceptMap-`. ConceptMaps are only supported in the formats `.1.spreadct.xlsx`, `.1.propcsv.xlsx`, `.1.propcsv.csv`, `.4.fhir.json` and `.4.fhir.xml`, every other format (FSH, ClaML, SVS, outdatedCSV) and the upload to a FHIR server are not supported for ConceptMaps.
 
@@ -87,6 +91,28 @@ Human readable short texts are cleaned in every input format before they are wri
 | `code`, `id`, `url`, `version`, `system` | Only leading and trailing whitespace is removed, because they identify a resource or a concept. |
 
 The normalization is always active and independent of `-ext` or the Shareable profiles. Terminologies without such characters are converted exactly as before. For a new classification the getter of the metadata can be decorated with `@trim_output(collapse=True)`, the getters `get_concept` and `get_group` with `@normalize_concepts_output` and `@normalize_groups_output` (below `@trim_output`), see prop_csv_and_master.py.
+
+## Round trip check
+After every conversion MaLaC-CT checks what the written formats lose. The input A is written again in its own format (A0). Every written output format B is read again and written in the format of A (A1). Both sides of a comparison are written by the same code, so every difference between A0 and A1 is caused by the format B, and every difference between A and A0 is caused by reading and normalizing the input.
+
+The artefacts are written to the directory `<name>.roundtrip` next to the output (or the input, if there is no fixed output), or to the directory given with `-rtDir`. A default directory is only kept if there is a difference or an error. `<B>` is the ending of the format without the leading dot, e.g. `4.fhir.json`.
+
+| File | Content |
+|---|---|
+| `<name>.normalize.diff` | Difference of the input A and A0 |
+| `<name><ending of A>` | A0 |
+| `<B>/<name><ending of B>` | The output in the format B |
+| `<B>/<name><ending of A>` | A1 |
+| `<B>/<name>.diff` | Difference of A0 and A1 |
+
+The console shows `Round trip check: no differences` or one line per format with the number of added and removed lines or the error of the step (`export B`, `re-import B` or `export A1`). With `-rtPrint` the content of the diffs is printed as well. The differences are created with `git diff --no-index`, so `git` has to be on the PATH, otherwise the comparison is skipped. XLSX files are compared sheet by sheet as CSV. A failing check never stops the conversion, it only prints a warning. The check is slow for large terminologies, `-rtSkip` turns it off.
+
+With `-rtI` the input is overwritten with A0 (e.g. trimmed and sorted), but only if the round trip over `.4.fhir.json` (for FHIR inputs over `.1.propcsv.csv`) shows no difference, so that the rewrite loses nothing. The console tells why an input was not rewritten, and with `-rtPrint` the changes made to the input are printed.
+
+Formats that need the OIDs of the used code systems, e.g. the outdated CSV, can only be checked for a ValueSet if the processed terminologies are given with `-appndProcTermTo`, otherwise the check of these formats reports an error. The check can also be started on its own with `python roundtrip.py -i INPUT -d DIRECTORY`.
+
+### Tests
+`python -m pytest tests` runs the tests, `git` has to be installed. Every `tests/*.1.propcsv.csv` is a fixture, there is a minimal and a maximal one for CodeSystem, ValueSet and ConceptMap. The expected result of the round trip of every fixture is stored in `tests/expected/<fixture>/`: `normalize.diff`, a `<ending>.diff` per format with differences and an `errors.json` with the formats that are known to fail (step and type of the error). The ValueSet fixtures use `tests/terminologies.csv` for the OIDs. If the behavior changes on purpose, run the tests with the environment variable `ROUNDTRIP_UPDATE_EXPECTED=1`, which rewrites `tests/expected`, and review the result with `git diff tests/expected`. Errors of the Python code itself (e.g. an `IndentationError`) are never stored as expected.
 ## How to expand
 The easy expandability is given by descending from the prop_csv_and_master.py . All the getter, the parse and the exporto function should be implemented, to convert your new classification. Don't forget to add the new classification to the malac_ct.py argument handling!
 ## Class Diagramm

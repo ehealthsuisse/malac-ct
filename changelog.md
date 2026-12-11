@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - #24 ClaML3: `get_Meta_with_name` compared the method `get_name` instead of its result, so no meta value and no resource type was found. The getters `get_status`, `get_publisher` and `get_contact` no longer fail, if the identifier or the authors are missing, and `get_contact` returns contact details like the other formats.
 - #23 Normalization of short human readable texts: in all input formats `display` and `designation.value` of concepts, `element.display`, `target.display` and `unmapped.display` of ConceptMaps and the metadata `name`, `title` and `publisher` are trimmed, every sequence of whitespace (e.g. line feeds, carriage returns, tabs, no-break spaces) is replaced by a single space and invisible or control characters (e.g. zero width space, BOM) are removed. `definition` and properties of the type `string` are only trimmed. Long texts like `description`, `purpose` and `copyright` as well as `code`, `id`, `url`, `version` and `system` are not normalized. Terminologies without such characters are converted exactly as before.
+- #22 `false` was turned into `true` when writing FHIR: CodeSystem `compositional`, `versionNeeded`, boolean concept properties (e.g. `active`) and ValueSet `immutable`. In the propCSV formats `false` in the columns `abstract`, `inactive` and `exclude` of a ValueSet was read as `true`.
+- #22 ConceptMap: `identifier` (cardinality 0..1 in FHIR R4) made writing and reading FHIR fail, the first identifier is written now.
+- #22 ConceptMap: properties that are only used in targets are now declared in the meta of `.1.propcsv.csv`, `.1.propcsv.xlsx` and `.1.spreadct.xlsx`, so that their type is kept (e.g. `integer` was read as `string`).
 
 ## [5.1.0+20260617]
 
@@ -33,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - #61 Added automatic retry mechanism (3 attempts) for failed FHIR server uploads with 60-second delays between retries
 - #61 Improved error handling with specific exception types (`ConnectionError`, `Timeout`, `HTTPError`)
 - #46 Added duplicate concept check logic for propcsv, spreadct, claml2, fsh (CS-only) and fhir
+- #22 `count` is only written for CodeSystems in `.1.propcsv.csv`, `.1.propcsv.xlsx` and `.1.spreadct.xlsx`, a ValueSet no longer gets this meta value, because a ValueSet read from FHIR does not have it either.
+- #22 The conversion timestamp (`-convTs`, default is the current time) is always set, it is also used as `ValueSet.expansion.timestamp`. Before, it was only set with `-appndProcTermTo`, so writing a ValueSet with a hierarchy to FHIR failed without it.
 
 ### Fixed
 
@@ -72,6 +77,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Allow explicit use of `conceptOrder`.
+- #22 Added a round trip check that runs after every conversion and shows what the written formats lose: the input A is written again in its own format (A0), every written format B is read again and written in the format of A (A1), and the differences of A and A0 and of A0 and A1 are written as diffs next to the output (`<name>.roundtrip`, only kept if there are differences or errors) and summarized on the console. New CLI arguments: `-rtDir` (directory of the artefacts), `-rtSkip` (no check), `-rtPrint` (print the content of the diffs) and `-rtI` (overwrite the input with A0, only if the round trip over `.4.fhir.json`, for FHIR inputs over `.1.propcsv.csv`, shows no difference). A failing check never stops the conversion. The check needs `git` on the PATH and is also available as `roundtrip.py`.
+- #22 Added a pytest suite with a minimal and a maximal fixture of a CodeSystem, a ValueSet and a ConceptMap (`tests/*.1.propcsv.csv`). The expected diffs and the known errors of every format are stored in `tests/expected` and can be updated with `ROUNDTRIP_UPDATE_EXPECTED=1`.
 
 ### Changed
 
