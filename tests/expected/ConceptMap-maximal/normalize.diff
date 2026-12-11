@@ -1,5 +1,5 @@
 diff --git a/A/ConceptMap-maximal.1.propcsv.csv b/A0/ConceptMap-maximal.1.propcsv.csv
-index 91b5920..fb89b6b 100644
+index 91b5920..90c9784 100644
 --- a/A/ConceptMap-maximal.1.propcsv.csv
 +++ b/A0/ConceptMap-maximal.1.propcsv.csv
 @@ -1,9 +1,9 @@
@@ -17,7 +17,7 @@ index 91b5920..fb89b6b 100644
 \ No newline at end of file
 +"group.source";"group.target";"element.code";"element.display";"target.equivalence / target.relationship";"target.code";"target.display";"target.comment";"note";"approved";"score";"grouping";"weight";"seen";"target.dependsOn";"unmapped"
 +"http://example.org/cs/a";"http://example.org/cs/x";"a1";"Alpha 1";"equivalent";"x1";"X one";"exact";"first";"true";"0.75";"http://example.org/cs/x^^x1^X one^";"";"";"";"fixed|x0|Fallback|"
-+"";"";"a1";"";"wider";"x2";"X two";"";"";"";"";"";"3";"2019-04-02";"http://example.org/prop|http://example.org/cs/a|a9|Alpha 9";""
++"";"";"";"";"wider";"x2";"X two";"";"";"";"";"";"3";"2019-04-02";"http://example.org/prop|http://example.org/cs/a|a9|Alpha 9";""
 +"";"";"a2";"Alpha 2";"narrower";"x3";"X three";"";"second";"false";"";"";"";"";"";""
 +"";"";"a3";"Alpha 3";"unmatched";"";"";"no target";"";"";"";"";"";"";"";""
 +"http://example.org/cs/b";"http://example.org/cs/y";"b1";"Beta 1";"equal";"y1";"Y one";"";"";"";"";"";"";"";"";"other-map||Other map|http://example.org/ConceptMap/other"

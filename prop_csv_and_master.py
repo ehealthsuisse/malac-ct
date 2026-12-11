@@ -1810,7 +1810,8 @@ class PropCsvAndMaster():
                             csv_line.append("")
                             csv_line.append("")
 
-                        csv_line.append(one_element.code or "")
+                        # the code is only written in the first row of an element, an empty element.code adds a further target to it
+                        csv_line.append("" if element_written else (one_element.code or ""))
 
                         if has_element_display:
                             if not element_written:
