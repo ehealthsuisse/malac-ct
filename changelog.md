@@ -13,11 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - #10 ConceptMap: `target.dependsOn` columns (`property|system|value|display`) are mapped to the native R4 element `ConceptMap.group.element.target.dependsOn`.
 - #10 ConceptMap: the `unmapped` column (`mode|code|display|url`) defines `ConceptMap.group.unmapped` per group, a second `unmapped` within one group leads to an error. An `unmapped.relationship` given as R5 cross-version extension in FHIR is kept when converting FHIR to FHIR, but cannot be written to spreadCT.
 - #10 ConceptMaps are only supported in `.1.propcsv.csv`, `.1.propcsv.xlsx`, `.1.spreadct.xlsx`, `.4.fhir.xml` and `.4.fhir.json`. Without `-o` only these formats are written, with `-o` or as input every other format leads to an error.
+- #22 Added a round trip check that runs after every conversion and shows what the written formats lose: the input A is written again in its own format (A0), every written format B is read again and written in the format of A (A1), and the differences of A and A0 and of A0 and A1 are written as diffs next to the output (`<name>.roundtrip`, only kept if there are differences or errors) and summarized on the console. New CLI arguments: `-rtDir` (directory of the artefacts), `-rtSkip` (no check), `-rtPrint` (print the content of the diffs) and `-rtI` (overwrite the input with A0, only if the round trip over `.4.fhir.json`, for FHIR inputs over `.1.propcsv.csv`, shows no difference). A failing check never stops the conversion. The check needs `git` on the PATH and is also available as `roundtrip.py`.
+- #22 Added a pytest suite with a minimal and a maximal fixture of a CodeSystem, a ValueSet and a ConceptMap (`tests/*.1.propcsv.csv`). The expected diffs and the known errors of every format are stored in `tests/expected` and can be updated with `ROUNDTRIP_UPDATE_EXPECTED=1`.
+- #22 `useContext` and `jurisdiction` are read from and written to FHIR (`UsageContext` with `valueCodeableConcept`, `CodeableConcept`) and have the same form in the propCSV formats: `useContext` as `code|type|value` and `jurisdiction` as `coding~coding|text`, every coding as `system^version^code^display^userSelected`. A `useContext` with another value[x] (`valueQuantity`, `valueRange`, `valueReference`) in a FHIR input ends the conversion with an error, because dropping it would change the meaning, and an invalid value in propCSV leads to an error as well.
 
 ### Changed
 - #64 #24 `experimental` is read as a boolean in all formats (`true` and `false` in any case, an empty value means not set) and always written in lower case. Any other value leads to an error.
 - #10 The metadata `date` is now validated against the FHIR dateTime format (`YYYY`, `YYYY-MM`, `YYYY-MM-DD` or `YYYY-MM-DDThh:mm:ss.sss+zz:zz`) and kept as given for CodeSystems, ValueSets and ConceptMaps. A real Excel date cell is converted to a FHIR dateTime with time and UTC offset, a text cell has to match the FHIR format exactly. Other text formats, e.g. `dd.mm.yyyy`, now lead to an error naming the cell.
 - #24 The CLI argument `-ext` now only accepts the canonicals of the known extensions. Every other value, including the canonicals of profiles (use `-prof` for them), leads to an error instead of being ignored.
+- #22 `count` is only written for CodeSystems in `.1.propcsv.csv`, `.1.propcsv.xlsx` and `.1.spreadct.xlsx`, a ValueSet no longer gets this meta value, because a ValueSet read from FHIR does not have it either.
+- #22 The conversion timestamp (`-convTs`, default is the current time) is always set, it is also used as `ValueSet.expansion.timestamp`. Before, it was only set with `-appndProcTermTo`, so writing a ValueSet with a hierarchy to FHIR failed without it.
 
 ### Fixed
 - #24 ClaML3: `get_Meta_with_name` compared the method `get_name` instead of its result, so no meta value and no resource type was found. The getters `get_status`, `get_publisher` and `get_contact` no longer fail, if the identifier or the authors are missing, and `get_contact` returns contact details like the other formats.
@@ -25,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - #22 `false` was turned into `true` when writing FHIR: CodeSystem `compositional`, `versionNeeded`, boolean concept properties (e.g. `active`) and ValueSet `immutable`. In the propCSV formats `false` in the columns `abstract`, `inactive` and `exclude` of a ValueSet was read as `true`.
 - #22 ConceptMap: `identifier` (cardinality 0..1 in FHIR R4) made writing and reading FHIR fail, the first identifier is written now.
 - #22 ConceptMap: properties that are only used in targets are now declared in the meta of `.1.propcsv.csv`, `.1.propcsv.xlsx` and `.1.spreadct.xlsx`, so that their type is kept (e.g. `integer` was read as `string`).
+- #22 FHIR: the `rank` of a contact point was written into its value when reading, and the `period` of a contact point was set on the wrong object when writing, so it was lost, and the end date was not read if the start date was set.
 
 ## [5.1.0+20260617]
 
@@ -36,8 +42,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - #61 Added automatic retry mechanism (3 attempts) for failed FHIR server uploads with 60-second delays between retries
 - #61 Improved error handling with specific exception types (`ConnectionError`, `Timeout`, `HTTPError`)
 - #46 Added duplicate concept check logic for propcsv, spreadct, claml2, fsh (CS-only) and fhir
-- #22 `count` is only written for CodeSystems in `.1.propcsv.csv`, `.1.propcsv.xlsx` and `.1.spreadct.xlsx`, a ValueSet no longer gets this meta value, because a ValueSet read from FHIR does not have it either.
-- #22 The conversion timestamp (`-convTs`, default is the current time) is always set, it is also used as `ValueSet.expansion.timestamp`. Before, it was only set with `-appndProcTermTo`, so writing a ValueSet with a hierarchy to FHIR failed without it.
 
 ### Fixed
 
@@ -77,8 +81,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Allow explicit use of `conceptOrder`.
-- #22 Added a round trip check that runs after every conversion and shows what the written formats lose: the input A is written again in its own format (A0), every written format B is read again and written in the format of A (A1), and the differences of A and A0 and of A0 and A1 are written as diffs next to the output (`<name>.roundtrip`, only kept if there are differences or errors) and summarized on the console. New CLI arguments: `-rtDir` (directory of the artefacts), `-rtSkip` (no check), `-rtPrint` (print the content of the diffs) and `-rtI` (overwrite the input with A0, only if the round trip over `.4.fhir.json`, for FHIR inputs over `.1.propcsv.csv`, shows no difference). A failing check never stops the conversion. The check needs `git` on the PATH and is also available as `roundtrip.py`.
-- #22 Added a pytest suite with a minimal and a maximal fixture of a CodeSystem, a ValueSet and a ConceptMap (`tests/*.1.propcsv.csv`). The expected diffs and the known errors of every format are stored in `tests/expected` and can be updated with `ROUNDTRIP_UPDATE_EXPECTED=1`.
 
 ### Changed
 

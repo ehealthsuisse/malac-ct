@@ -10,5 +10,5 @@ out.fsh
 icd10_testdata/
 icd10gm_mult/
 .vscode/
-tests/*.roundtrip/
+*.roundtrip/
 .pytest_cache
