@@ -16,6 +16,8 @@ UPDATE_EXPECTED = os.environ.get("ROUNDTRIP_UPDATE_EXPECTED") == "1"
 FIXTURE_ENDING = ".1.propcsv.csv"
 FIXTURES = sorted(TEST_DIR.glob("*" + FIXTURE_ENDING))
 ENDINGS = list(malac_ct.listOClasses)
+# list of the processed terminologies (-appndProcTermTo): formats like the outdatedCSV need it for the OIDs of the systems of a ValueSet
+TERMINOLOGIES_FILE = str(TEST_DIR / "terminologies.csv")
 
 _results = {}
 
@@ -35,7 +37,8 @@ def _get_result(fixture_file, tmp_path_factory):
         input_file = work_dir / "in" / fixture_file.name
         input_file.parent.mkdir()
         shutil.copyfile(fixture_file, input_file)
-        prepared = roundtrip.prepare_input(input_file)
+        terminologies = TERMINOLOGIES_FILE if fixture_file.name.startswith("ValueSet-") else None
+        prepared = roundtrip.prepare_input(input_file, processed_terminologies=terminologies)
         _results[fixture_file] = roundtrip.run_roundtrip(prepared, input_file, work_dir / "roundtrip")
     return _results[fixture_file]
 
@@ -103,6 +106,9 @@ def test_output_matches_expected(fixture_file, ending, tmp_path_factory):
     result = _get_result(fixture_file, tmp_path_factory)
     if ending == result.input_ending:
         pytest.skip("this is the format of the input itself")
+
+    if fixture_file.name.startswith("ConceptMap-") and ending not in malac_ct.conceptMapSupportedClasses:
+        pytest.skip("a ConceptMap is not supported in this format")
 
     check = next(one_check for one_check in result.checks if one_check.ending == ending)
     expected_dir = EXPECTED_DIR / _fixture_name(fixture_file)
