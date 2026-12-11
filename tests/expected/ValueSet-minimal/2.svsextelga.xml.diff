@@ -1,0 +1,12 @@
+diff --git a/A0/ValueSet-minimal.1.propcsv.csv b/A1/ValueSet-minimal.1.propcsv.csv
+index cd88e30..7218c83 100644
+--- a/A0/ValueSet-minimal.1.propcsv.csv
++++ b/A1/ValueSet-minimal.1.propcsv.csv
+@@ -1,5 +1,5 @@
+-"resource";"id";"url";"version";"name";"title";"status";"description"
+-"ValueSet";"minimal";"http://example.org/ValueSet/minimal";"1.0.0";"minimal";"Minimal";"draft";"Minimal value set"
++"resource";"id";"url";"version";"name";"title";"status";"description";"identifier";"date"
++"ValueSet";"minimal";"None";"1.0.0";"minimal";"Minimal";"active";"Minimal value set";"ValueSet-minimal";"2026-12-11"
+ 
+ "system";"version";"code";"display"
+ "http://example.org/cs/a";"1.0";"a1";"Alpha 1"

@@ -1,0 +1,24 @@
+diff --git a/A/ConceptMap-maximal.1.propcsv.csv b/A0/ConceptMap-maximal.1.propcsv.csv
+index 91b5920..fb89b6b 100644
+--- a/A/ConceptMap-maximal.1.propcsv.csv
++++ b/A0/ConceptMap-maximal.1.propcsv.csv
+@@ -1,9 +1,9 @@
+-"resource";"id";"url";"version";"name";"title";"status";"description";"implicitRules";"language";"text";"contained";"extension";"modifierExtension";"identifier";"experimental";"date";"publisher";"contact";"contact";"useContext";"useContext";"jurisdiction";"jurisdiction";"purpose";"copyright";"sourceCanonical";"targetCanonical";"property";"property";"property";"property"
+-"ConceptMap";"maximal";"http://myFancy.url/ConceptMap/maximal";"1.0.0";"myFancyPants";"myTitleOfFancePants";"draft";"this is my facy pants conceptmap";"http://asdsad";"en";"fancy pants";"http://contained something";"http://some extension";"http://some modifierExtension";"1.2.40.0.10.6.34.1337";"false";"2019-04-02";"the gang";"The Gang Support|email^support@example.org^work^1^2019-01-01^2029-12-31~url^http://example.org/support^^^^";"Second Contact|phone^+41 00 000 00 00^mobile^^^";"http://sfadfs^2.0^234^doggo^false|CodeableConcept|http://example.org/cs/ctx^^c1^Context one^|ctx text";"http://terminology.hl7.org/CodeSystem/usage-context-type^^focus^Clinical Focus^|CodeableConcept|http://example.org/cs/focus^^f1^Focus one^~http://example.org/cs/focus^^f2^Focus two^";"http://dfhjsdfh^3.0.1^222^hfdrtt^false|huhu";"urn:iso:std:iso:3166^^CH^Switzerland^";"for everything";"R";"http://example.org/ValueSet/source";"http://example.org/ValueSet/target";"note|||string";"approved|||boolean";"score|||decimal";"grouping|||Coding"
++"resource";"id";"url";"version";"name";"title";"status";"description";"implicitRules";"language";"text";"contained";"extension";"modifierExtension";"identifier";"experimental";"date";"publisher";"contact";"contact";"useContext";"useContext";"jurisdiction";"jurisdiction";"purpose";"copyright";"property";"property";"property";"property";"property";"property";"sourceCanonical";"targetCanonical"
++"ConceptMap";"maximal";"http://myFancy.url/ConceptMap/maximal";"1.0.0";"myFancyPants";"myTitleOfFancePants";"draft";"this is my facy pants conceptmap";"http://asdsad";"en";"fancy pants";"http://contained something";"http://some extension";"http://some modifierExtension";"1.2.40.0.10.6.34.1337";"false";"2019-04-02";"the gang";"The Gang Support|email^support@example.org^work^1^2019-01-01^2029-12-31~url^http://example.org/support^^^^";"Second Contact|phone^+41 00 000 00 00^mobile^^^";"http://sfadfs^2.0^234^doggo^false|CodeableConcept|http://example.org/cs/ctx^^c1^Context one^|ctx text";"http://terminology.hl7.org/CodeSystem/usage-context-type^^focus^Clinical Focus^|CodeableConcept|http://example.org/cs/focus^^f1^Focus one^~http://example.org/cs/focus^^f2^Focus two^";"http://dfhjsdfh^3.0.1^222^hfdrtt^false|huhu";"urn:iso:std:iso:3166^^CH^Switzerland^";"for everything";"R";"note|||string";"approved|||boolean";"score|||decimal";"grouping|||Coding";"weight|||integer";"seen|||dateTime";"http://example.org/ValueSet/source";"http://example.org/ValueSet/target"
+ 
+-"group.source";"group.target";"element.code";"element.display";"target.equivalence / target.relationship";"target.code";"target.display";"target.comment";"note";"approved";"score";"grouping";"target.property";"target.dependsOn";"unmapped"
+-"http://example.org/cs/a";"http://example.org/cs/x";"a1";"Alpha 1";"equivalent";"x1";"X one";"exact";"first";"true";"0.75";"http://example.org/cs/x^^x1^X one^";"";"";"fixed|x0|Fallback|"
+-"";"";"";"";"wider";"x2";"X two";"";"";"";"";"";"weight|3|integer;;seen|2019-04-02|dateTime";"http://example.org/prop|http://example.org/cs/a|a9|Alpha 9";""
+-"";"";"a2";"Alpha 2";"narrower";"x3";"X three";"";"second";"false";"";"";"";"";""
+-"";"";"a3";"Alpha 3";"unmatched";"";"";"no target";"";"";"";"";"";"";""
+-"http://example.org/cs/b";"http://example.org/cs/y";"b1";"Beta 1";"equal";"y1";"Y one";"";"";"";"";"";"";"";"other-map||Other map|http://example.org/ConceptMap/other"
+\ No newline at end of file
++"group.source";"group.target";"element.code";"element.display";"target.equivalence / target.relationship";"target.code";"target.display";"target.comment";"note";"approved";"score";"grouping";"weight";"seen";"target.dependsOn";"unmapped"
++"http://example.org/cs/a";"http://example.org/cs/x";"a1";"Alpha 1";"equivalent";"x1";"X one";"exact";"first";"true";"0.75";"http://example.org/cs/x^^x1^X one^";"";"";"";"fixed|x0|Fallback|"
++"";"";"a1";"";"wider";"x2";"X two";"";"";"";"";"";"3";"2019-04-02";"http://example.org/prop|http://example.org/cs/a|a9|Alpha 9";""
++"";"";"a2";"Alpha 2";"narrower";"x3";"X three";"";"second";"false";"";"";"";"";"";""
++"";"";"a3";"Alpha 3";"unmatched";"";"";"no target";"";"";"";"";"";"";"";""
++"http://example.org/cs/b";"http://example.org/cs/y";"b1";"Beta 1";"equal";"y1";"Y one";"";"";"";"";"";"";"";"";"other-map||Other map|http://example.org/ConceptMap/other"
+\ No newline at end of file

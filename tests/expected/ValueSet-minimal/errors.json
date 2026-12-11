@@ -1,0 +1,5 @@
+{
+  ".2.claml.xml": "export A1: TypeError",
+  ".2.outdatedcsv.csv": "re-import B: TypeError",
+  ".3.claml.xml": "export B: exit"
+}
