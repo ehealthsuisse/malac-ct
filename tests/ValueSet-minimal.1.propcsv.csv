@@ -1,0 +1,6 @@
+"resource";"id";"url";"version";"name";"title";"status";"description"
+"ValueSet";"minimal";"http://example.org/ValueSet/minimal";"1.0.0";"minimal";"Minimal";"draft";"Minimal value set"
+
+"system";"version";"code";"display"
+"http://example.org/cs/a";"1.0";"a1";"Alpha 1"
+"http://example.org/cs/a";"1.0";"a2";"Alpha 2"
