@@ -376,6 +376,9 @@ class CodeSystem(supermod.CodeSystem, pcam.PropCsvAndMaster):
                                 (tmp := one_property.get_valueDateTime()):
                             # set the property's value
                             the_property.value = tmp.get_value()
+                            # the common data structure holds a boolean property as the text true or false, like all other formats do
+                            if isinstance(the_property.value, bool):
+                                the_property.value = str(the_property.value).lower()
                             # if source file is XML 'Sub' classes will be used. In case of JSON, however, the datatypes will be used directly (without 'Sub')
                             the_property.type = pcam.PropertyCodeType(pcam.first_char_to_lower(one_tmp if 'Sub' not in (one_tmp := type(tmp).__name__) else one_tmp.replace('Sub', '')))
                         elif tmp_prop := one_property.get_valueCoding():
@@ -433,7 +436,7 @@ class CodeSystem(supermod.CodeSystem, pcam.PropCsvAndMaster):
         # export general metadata
         f4csvscm.exporto(self, globals(), codesystem)
 
-        if tmp := self.get_casesensitive():
+        if (tmp := pcam.parse_boolean(self.get_casesensitive(), "caseSensitive")) is not None:
             codesystem.set_caseSensitive(booleanSub(value=tmp))
 
         if tmp := self.get_valueset():
@@ -442,10 +445,10 @@ class CodeSystem(supermod.CodeSystem, pcam.PropCsvAndMaster):
         if tmp := self.get_hierarchymeaning():
             codesystem.set_hierarchyMeaning(CodeSystemHierarchyMeaningSub(value=tmp.value))
 
-        if tmp := self.get_compositional():
+        if (tmp := pcam.parse_boolean(self.get_compositional(), "compositional")) is not None:
             codesystem.set_compositional(booleanSub(value=tmp))
 
-        if tmp := self.get_versionneeded():
+        if (tmp := pcam.parse_boolean(self.get_versionneeded(), "versionNeeded")) is not None:
             codesystem.set_versionNeeded(booleanSub(value=tmp))
 
         if tmp := self.get_content():
@@ -545,7 +548,7 @@ class CodeSystem(supermod.CodeSystem, pcam.PropCsvAndMaster):
                         the_property.set_code(codeSub(value=tmp))
 
                     # value and type have to be present for the property's value to be set accordingly
-                    if (value := one_property.value) and (value_type := one_property.type):
+                    if (value := one_property.value) is not None and value != "" and (value_type := one_property.type):
                         # special case if type is coding
                         if value_type == pcam.PropertyCodeType.coding:
                             # the if else inside of params are checking, if ther string value is empty, else there would be e.g. <version/> elements
@@ -556,6 +559,10 @@ class CodeSystem(supermod.CodeSystem, pcam.PropCsvAndMaster):
                                     display=stringSub(value=value.display)  if value.display else None,
                                     userSelected=booleanSub(value=value.userSelected) if value.userSelected else None))
                         else:
+                            # the text true or false has to become a real boolean, otherwise every not empty text is read as true
+                            if value_type == pcam.PropertyCodeType.boolean:
+                                value = pcam.parse_boolean(value, "boolean property " + str(one_property.code))
+
                             # determine class name (e.g. string -> stringSub)
                             value_type_class_name = value_type.value + 'Sub'
                             # determine proper setter method name (e.g. set_valueString)

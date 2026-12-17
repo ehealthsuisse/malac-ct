@@ -1,0 +1,12 @@
+diff --git a/A/CodeSystem-minimal.1.propcsv.csv b/A0/CodeSystem-minimal.1.propcsv.csv
+index aab7691..e59414c 100644
+--- a/A/CodeSystem-minimal.1.propcsv.csv
++++ b/A0/CodeSystem-minimal.1.propcsv.csv
+@@ -1,5 +1,5 @@
+-"resource";"id";"url";"version";"name";"title";"status";"description";"content"
+-"CodeSystem";"minimal";"http://example.org/cs/minimal";"1.0.0";"minimal";"Minimal";"draft";"Minimal code system";"complete"
++"resource";"id";"url";"version";"name";"title";"status";"description";"content";"count"
++"CodeSystem";"minimal";"http://example.org/cs/minimal";"1.0.0";"minimal";"Minimal";"draft";"Minimal code system";"complete";"2"
+ 
+ "code";"display"
+ "a";"Alpha"

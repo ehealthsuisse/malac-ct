@@ -1,0 +1,5 @@
+"resource";"id";"url";"version";"name";"title";"status";"description"
+"ConceptMap";"minimal";"http://example.org/ConceptMap/minimal";"1.0.0";"minimal";"Minimal";"draft";"Minimal concept map"
+
+"group.source";"group.target";"element.code";"target.equivalence / target.relationship";"target.code"
+"http://example.org/cs/a";"http://example.org/cs/x";"a1";"equivalent";"x1"

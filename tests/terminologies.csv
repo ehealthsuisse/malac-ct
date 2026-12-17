@@ -1,0 +1,3 @@
+name,canonical,oid,version,id,type,metadata-change-timestamp,"description",title,status
+CodeSystem-a,http://example.org/cs/a,1.2.40.0.10.99.1,1.0,a,CodeSystem,2019-04-02T00:00:00.0000Z,"Alpha system",Alpha,active
+CodeSystem-b,http://example.org/cs/b,1.2.40.0.10.99.2,2.0,b,CodeSystem,2019-04-02T00:00:00.0000Z,"Beta system",Beta,active

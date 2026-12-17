@@ -1,0 +1,16 @@
+diff --git a/A0/CodeSystem-maximal.1.propcsv.csv b/A1/CodeSystem-maximal.1.propcsv.csv
+index c60c489..c43c22b 100644
+--- a/A0/CodeSystem-maximal.1.propcsv.csv
++++ b/A1/CodeSystem-maximal.1.propcsv.csv
+@@ -3,6 +3,6 @@
+ 
+ "code";"display";"definition";"designation";"designation";"extension";"property";"property";"property";"property";"property";"property";"property";"property";"property"
+ "my1234";"Concept 1";"The first concept";"de|http://terminology.hl7.org/CodeSystem/designation-usage^^display^Display^|Konzept 1";"fr|http://terminology.hl7.org/CodeSystem/designation-usage^^display^Display^|Concept 1";"http://example.org/StructureDefinition/my-int|5|integer";"system|1243|string";"balala|asd|string";"weight|1.5|decimal";"validFrom|2019-04-02|dateTime";"active|true|boolean";"level|1|integer";"flag|true|boolean";"child|my2345|code";"child|my3456|code"
+-"my2345";"Concept 2";"The second concept, a child of Concept 1";"de|http://terminology.hl7.org/CodeSystem/designation-usage^^display^Display^|Konzept 2";"";"";"system|2345|string";"balala|asd|string";"parent|my1234|code";"weight|2|decimal";"validFrom|2019-04-02T10:00:00Z|dateTime";"active|true|boolean";"level|2|integer";"grouping|http://example.org/cs/x^^x1^X one^|Coding";"child|my4567|code"
+-"my4567";"Concept 4";"The fourth concept, a child of Concept 2";"";"";"http://example.org/StructureDefinition/my-coding|http://example.org/cs/x^^x1^X one^|Coding";"system|4567|string";"balala|asd|string";"parent|my2345|code";"weight|0.25|decimal";"active|true|boolean";"level|3|integer";"";"";""
+-"my3456";"Concept 3";"The third concept, a child of Concept 1, not active";"";"";"";"system|3456|string";"balala|asd|string";"parent|my1234|code";"weight|0|decimal";"active|false|boolean";"level|2|integer";"";"";""
+\ No newline at end of file
++"my2345";"Concept 2";"The second concept, a child of Concept 1";"de|http://terminology.hl7.org/CodeSystem/designation-usage^^display^Display^|Konzept 2";"";"";"system|2345|string";"balala|asd|string";"weight|2|decimal";"validFrom|2019-04-02T10:00:00Z|dateTime";"active|true|boolean";"level|2|integer";"parent|my1234|code";"grouping|http://example.org/cs/x^^x1^X one^|Coding";"child|my4567|code"
++"my4567";"Concept 4";"The fourth concept, a child of Concept 2";"";"";"http://example.org/StructureDefinition/my-coding|http://example.org/cs/x^^x1^X one^|Coding";"system|4567|string";"balala|asd|string";"weight|0.25|decimal";"active|true|boolean";"level|3|integer";"parent|my2345|code";"";"";""
++"my3456";"Concept 3";"The third concept, a child of Concept 1, not active";"";"";"";"system|3456|string";"balala|asd|string";"weight|0|decimal";"active|false|boolean";"level|2|integer";"parent|my1234|code";"";"";""
+\ No newline at end of file

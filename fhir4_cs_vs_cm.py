@@ -134,6 +134,9 @@ def get_identifier(self):
     even if there is more information available. See http://www.hl7.org/fhir/datatypes.html#Identifier
     """
     identifier_list = self.get_identifier()
+    # ConceptMap.identifier has the cardinality 0..1 in FHIR R4, so there is a single Identifier instead of a list
+    if identifier_list is not None and not isinstance(identifier_list, list):
+        identifier_list = [identifier_list]
     the_identifier_list = []
 
     # A resource without identifiers may return None instead of an empty list.
@@ -250,7 +253,7 @@ def get_contact(self):
                 the_contact_point.use = pcam.ContactDetail.ContactPoint.ContactPointUse(tmp.get_value())
 
             if tmp := one_contact_point.get_rank():
-                the_contact_point.value = tmp.get_value()
+                the_contact_point.rank = tmp.get_value()
 
             if period := one_contact_point.get_period():
                 if tmp := period.get_start():
@@ -290,23 +293,40 @@ def get_description(self):
 
 @pcam.trim_output
 def get_usecontext(self):
-    """NOT SUPPORTED: Return CodeSystem.useContext or ValueSet.useContext.
+    """Return CodeSystem.useContext or ValueSet.useContext as list of strings in the form of pcam.UsageContext.
 
-    UsageContext is a complex datatype, and there may be 0..*.
-    Not clear, how the elements should be processed.
+    Only UsageContext.valueCodeableConcept is supported. A useContext with another value[x]
+    (valueQuantity, valueRange or valueReference) ends the processing with an error, because
+    dropping it silently would change the meaning of the resource.
     See http://www.hl7.org/fhir/metadatatypes.html#UsageContext
     """
-    return []
+    the_usecontext_list = []
+
+    for one_usecontext in self.get_useContext() or []:
+        the_usecontext = pcam.UsageContext()
+
+        if tmp := one_usecontext.get_code():
+            the_usecontext.code = parse_coding(tmp)
+        else:
+            the_usecontext.code = pcam.Coding()
+
+        if tmp := one_usecontext.get_valueCodeableConcept():
+            the_usecontext.type = "CodeableConcept"
+            the_usecontext.value = parse_codeable_concept(tmp)
+        else:
+            import sys
+            sys.exit("A useContext with a value other than valueCodeableConcept is not supported (valueQuantity, valueRange and valueReference).")
+
+        the_usecontext_list.append(str(the_usecontext))
+
+    return the_usecontext_list
 
 @pcam.trim_output
 def get_jurisdiction(self):
-    """NOT SUPPORTED: Return CodeSystem.jurisdiction or ValueSet.jurisdiction.
-
-    CodeableConcept is a complex datatype, and there may be 0..*.
-    Not clear, how the elements should be processed.
+    """Return CodeSystem.jurisdiction or ValueSet.jurisdiction as list of strings in the form of pcam.CodeableConcept.
     See http://www.hl7.org/fhir/datatypes.html#CodeableConcept
     """
-    return []
+    return [str(parse_codeable_concept(one_jurisdiction)) for one_jurisdiction in self.get_jurisdiction() or []]
 
 @pcam.trim_output
 def get_purpose(self):
@@ -404,6 +424,45 @@ def parse_concept_designation(designation_list):
 
     return the_designation_list
 
+def parse_coding(one_coding):
+    """Transform a FHIR Coding to a pcam.Coding. userSelected is stored as 'true' or 'false'.
+
+    one_coding -- Coding of a FHIR resource
+    """
+    the_coding = pcam.Coding()
+
+    if tmp := one_coding.get_system():
+        the_coding.codesystem = tmp.get_value()
+
+    if tmp := one_coding.get_version():
+        the_coding.version = tmp.get_value()
+
+    if tmp := one_coding.get_code():
+        the_coding.code = tmp.get_value()
+
+    if tmp := one_coding.get_display():
+        the_coding.display = tmp.get_value()
+
+    if tmp := one_coding.get_userSelected():
+        the_coding.userSelected = str(tmp.get_value()).lower()
+
+    return the_coding
+
+def parse_codeable_concept(one_codeable_concept):
+    """Transform a FHIR CodeableConcept to a pcam.CodeableConcept.
+
+    one_codeable_concept -- CodeableConcept of a FHIR resource
+    """
+    the_codeable_concept = pcam.CodeableConcept()
+
+    for one_coding in one_codeable_concept.get_coding() or []:
+        the_codeable_concept.coding.append(parse_coding(one_coding))
+
+    if tmp := one_codeable_concept.get_text():
+        the_codeable_concept.text = tmp.get_value()
+
+    return the_codeable_concept
+
 ####################################################################################
 #
 # EXPORTO
@@ -467,7 +526,11 @@ def exporto(self, globals, fhir_resource):
 
             # NOT SUPPORTED the_identifier.set_assigner()
 
-            fhir_resource.add_identifier(the_identifier)
+            if hasattr(fhir_resource, "add_identifier"):
+                fhir_resource.add_identifier(the_identifier)
+            elif not fhir_resource.get_identifier():
+                # ConceptMap.identifier has the cardinality 0..1 in FHIR R4, so only the first identifier can be written
+                fhir_resource.set_identifier(the_identifier)
 
     if tmp := self.get_version():
         fhir_resource.set_version(globals.get('stringSub')(value=tmp))
@@ -523,7 +586,10 @@ def exporto(self, globals, fhir_resource):
                     if tmp := one_contact_point.rank:
                         the_contact_point.set_rank(globals.get('positiveIntSub')(value=tmp))
 
-                    if (period_start := one_contact_point.period_start) or (period_end := one_contact_point.period_end):
+                    # both are read before the check, as "or" skips the second walrus assignment if the first one is set
+                    period_start = one_contact_point.period_start
+                    period_end = one_contact_point.period_end
+                    if period_start or period_end:
                         the_period = globals.get('PeriodSub')()
 
                         if period_start:
@@ -532,7 +598,7 @@ def exporto(self, globals, fhir_resource):
                         if period_end:
                             the_period.set_end(globals.get('dateTimeSub')(value=period_end))
 
-                        one_contact_point.set_period(the_period)
+                        the_contact_point.set_period(the_period)
 
                     the_contact.add_telecom(the_contact_point)
 
@@ -541,9 +607,11 @@ def exporto(self, globals, fhir_resource):
     if tmp := self.get_description():
         fhir_resource.set_description(globals.get('markdownSub')(value=tmp))
 
-    # NOT SUPPORTED CodeSystem.useContext or ValueSet.useContext
+    for one_usecontext in as_string_list(self.get_usecontext()):
+        fhir_resource.add_useContext(exporto_usecontext(globals, pcam.UsageContext.from_string(one_usecontext)))
 
-    # NOT SUPPORTED CodeSystem.jurisdiction or ValueSet.jurisdiction
+    for one_jurisdiction in as_string_list(self.get_jurisdiction()):
+        fhir_resource.add_jurisdiction(exporto_codeable_concept(globals, pcam.CodeableConcept.from_string(one_jurisdiction, "jurisdiction")))
 
     if tmp := self.get_purpose():
         fhir_resource.set_purpose(globals.get('markdownSub')(value=tmp))
@@ -619,6 +687,69 @@ def exporto_concept_designation(globals, designation_class, designation_list):
         the_designation_list.append(the_designation)
 
     return the_designation_list
+
+def as_string_list(value):
+    """Return the given value as list of strings without empty entries. Some formats return a single string instead of a list (e.g. ClaML)."""
+    if not value:
+        return []
+    if isinstance(value, str):
+        return [value]
+    return [one_value for one_value in value if one_value]
+
+def exporto_coding(globals, coding):
+    """Transform a pcam.Coding to a FHIR Coding.
+
+    globals -- Dictionary implementing the calling module namespace.
+
+    coding -- pcam.Coding
+    """
+    the_coding = globals.get('CodingSub')()
+
+    if tmp := coding.codesystem:
+        the_coding.set_system(globals.get('uriSub')(value=tmp))
+
+    if tmp := coding.version:
+        the_coding.set_version(globals.get('stringSub')(value=tmp))
+
+    if tmp := coding.code:
+        the_coding.set_code(globals.get('codeSub')(value=tmp))
+
+    if tmp := coding.display:
+        the_coding.set_display(globals.get('stringSub')(value=tmp))
+
+    if tmp := coding.userSelected:
+        the_coding.set_userSelected(globals.get('booleanSub')(value=pcam.parse_boolean(tmp, "userSelected")))
+
+    return the_coding
+
+def exporto_codeable_concept(globals, codeable_concept):
+    """Transform a pcam.CodeableConcept to a FHIR CodeableConcept.
+
+    globals -- Dictionary implementing the calling module namespace.
+
+    codeable_concept -- pcam.CodeableConcept
+    """
+    the_codeable_concept = globals.get('CodeableConceptSub')()
+
+    for one_coding in codeable_concept.coding:
+        the_codeable_concept.add_coding(exporto_coding(globals, one_coding))
+
+    if tmp := codeable_concept.text:
+        the_codeable_concept.set_text(globals.get('stringSub')(value=tmp))
+
+    return the_codeable_concept
+
+def exporto_usecontext(globals, usecontext):
+    """Transform a pcam.UsageContext to a FHIR UsageContext, only the type CodeableConcept is supported.
+
+    globals -- Dictionary implementing the calling module namespace.
+
+    usecontext -- pcam.UsageContext
+    """
+    the_usecontext = globals.get('UsageContextSub')()
+    the_usecontext.set_code(exporto_coding(globals, usecontext.code))
+    the_usecontext.set_valueCodeableConcept(exporto_codeable_concept(globals, usecontext.value))
+    return the_usecontext
 
 def parse_extension(pcam_target, fhir_source, delete_extensions_in_target_with_same_urls=False):
     """Retrieve all extensions from the fhir_source and store them in the pcam_target.

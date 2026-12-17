@@ -1,0 +1,6 @@
+{
+  ".2.claml.xml": "re-import B: IndexError",
+  ".2.outdatedcsv.csv": "re-import B: TypeError",
+  ".2.svsextelga.xml": "re-import B: TypeError",
+  ".3.claml.xml": "re-import B: AttributeError"
+}

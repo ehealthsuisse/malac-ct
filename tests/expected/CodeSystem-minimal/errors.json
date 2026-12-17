@@ -1,0 +1,6 @@
+{
+  ".1.svsextelga.xml": "export B: exit",
+  ".2.claml.xml": "export A1: TypeError",
+  ".2.svsextelga.xml": "export B: exit",
+  ".3.claml.xml": "export B: exit"
+}

@@ -408,14 +408,14 @@ class PropCsvAndMaster():
                                         tempFilter.value = filterElements[2]
                                         tempConcept.filter = tempFilter # this is not a list!
                                     elif 'abstract' == headingList[i]:
-                                        if row[i].lower() == "true" or "yes" or "1":
+                                        if row[i].strip().lower() in ("true", "yes", "1"):
                                             tempConcept.abstract = True
                                     elif 'inactive' == headingList[i]:
-                                        if row[i].lower() == "true" or "yes" or "1":
+                                        if row[i].strip().lower() in ("true", "yes", "1"):
                                             tempConcept.inactive = True
                                             self.inactive = True
                                     elif 'exclude' == headingList[i]:
-                                        if row[i].lower() == "true" or "yes" or "1":
+                                        if row[i].strip().lower() in ("true", "yes", "1"):
                                             tempConcept.exclude = True
                                     elif 'extension' == headingList[i]:
                                         tempConcept.extension.append(Extension(row[i]))
@@ -1108,7 +1108,24 @@ class PropCsvAndMaster():
             tmp = self.property
         if self.get_resource() == "CodeSystem":
             tmp = self.appendAdditionalConceptProperties(tmp)
+        elif self.get_resource() == "ConceptMap":
+            tmp = self.appendAdditionalTargetProperties(tmp)
         return tmp
+
+    def appendAdditionalTargetProperties(self, declaredProperties):
+        """Return the declared ConceptMap properties and, in order of first occurrence, the ones that are only used in a target.
+        The declared list itself is not changed.
+        """
+        allProperties = list(declaredProperties)
+        knownCodes = {oneProperty.code for oneProperty in allProperties}
+        for oneGroup in self.get_group() or []:
+            for oneElement in oneGroup.element:
+                for oneTarget in oneElement.target:
+                    for oneUsedProperty in oneTarget.property:
+                        if oneUsedProperty.code not in knownCodes:
+                            knownCodes.add(oneUsedProperty.code)
+                            allProperties.append(Property(code=oneUsedProperty.code, type=PropertyCodeType(oneUsedProperty.type)))
+        return allProperties
 
     @trim_output
     @normalize_concepts_output
@@ -1365,16 +1382,17 @@ class PropCsvAndMaster():
                 csv_meta.append(("jurisdiction",oneJurisdiction))
         if tmp := self.get_purpose(): csv_meta.append(("purpose",tmp))
         if tmp := self.get_copyright(): csv_meta.append(("copyright",tmp))
-        if tmp := self.get_immutable(): csv_meta.append(("immutable",tmp))
+        if (tmp := parse_boolean(self.get_immutable(), "immutable")) is not None: csv_meta.append(("immutable",str(tmp).lower()))
         if tmp := self.get_lockeddate(): csv_meta.append(("lockedDate",tmp))
         if tmp := self.get_inactive(): csv_meta.append(("inactive",tmp))
-        if tmp := self.get_casesensitive(): csv_meta.append(("caseSensitive",tmp))
+        if (tmp := parse_boolean(self.get_casesensitive(), "caseSensitive")) is not None: csv_meta.append(("caseSensitive",str(tmp).lower()))
         if tmp := self.get_valueset(): csv_meta.append(("valueSet",tmp))
         if tmp := self.get_hierarchymeaning(): csv_meta.append(("hierarchyMeaning",tmp.value))
-        if tmp := self.get_compositional(): csv_meta.append(("compositional",tmp))
-        if tmp := self.get_versionneeded(): csv_meta.append(("versionNeeded",tmp))
+        if (tmp := parse_boolean(self.get_compositional(), "compositional")) is not None: csv_meta.append(("compositional",str(tmp).lower()))
+        if (tmp := parse_boolean(self.get_versionneeded(), "versionNeeded")) is not None: csv_meta.append(("versionNeeded",str(tmp).lower()))
         if tmp := self.get_supplements(): csv_meta.append(("supplements",tmp))
-        if tmp := self.get_count(): csv_meta.append(("count",tmp))
+        # count is a field of the CodeSystem only, a ValueSet read from FHIR does not have it either
+        if self.get_resource() == "CodeSystem" and (tmp := self.get_count()): csv_meta.append(("count",tmp))
         if tmp := self.get_filter():
             for oneFilter in tmp:
                 csv_meta.append(("filter",oneFilter.code+"|"+oneFilter.description+"|"+oneFilter.operator+"|"+oneFilter.value))
@@ -1792,7 +1810,8 @@ class PropCsvAndMaster():
                             csv_line.append("")
                             csv_line.append("")
 
-                        csv_line.append(one_element.code or "")
+                        # the code is only written in the first row of an element, an empty element.code adds a further target to it
+                        csv_line.append("" if element_written else (one_element.code or ""))
 
                         if has_element_display:
                             if not element_written:
@@ -2106,13 +2125,13 @@ class ContactDetail():
                 tmp_str += tmp.value
             tmp_str += "^"
             if tmp := self.rank:
-                tmp_str += tmp
+                tmp_str += str(tmp)
             tmp_str += "^"
             if tmp := self.period_start:
-                tmp_str += tmp
+                tmp_str += str(tmp)
             tmp_str += "^"
             if tmp := self.period_end:
-                tmp_str += tmp
+                tmp_str += str(tmp)
             return tmp_str
 
         class ContactPointSystem(enum.Enum):
@@ -2320,6 +2339,62 @@ class Extension():
 
     def __str__(self) -> str:
         return self.url + "|" + (str(self.value) if self.value else "") + "|" + self.type.value
+
+def _parse_coding_or_exit(coding_string, element_name, whole_string):
+    """Create a Coding from 'system^version^code^display^userSelected'. A string without exactly five parts ends the processing with a message."""
+    if coding_string.count('^') != 4:
+        import sys
+        sys.exit("Invalid " + element_name + " '" + whole_string + "': a coding needs the form 'system^version^code^display^userSelected'.")
+    return Coding(coding_string)
+
+class CodeableConcept():
+    """CodeableConcept in the form 'coding~coding|text'. Every coding is written as 'system^version^code^display^userSelected',
+    several codings are separated by '~' and the text is optional, e.g. 'http://loinc.org^^1234-5^Some display^|some text'.
+    """
+    def __init__(self, coding=None, text=None):
+        self.coding = coding if coding is not None else []
+        self.text = text
+
+    @classmethod
+    def from_string(cls, value, element_name="CodeableConcept"):
+        splitted_value = value.split('|', 1)
+        coding_list = [_parse_coding_or_exit(one_coding, element_name, value) for one_coding in splitted_value[0].split('~') if one_coding]
+        text = splitted_value[1] if len(splitted_value) > 1 and splitted_value[1] else None
+        if not coding_list and not text:
+            import sys
+            sys.exit("Invalid " + element_name + " '" + value + "': a CodeableConcept needs at least one coding or a text.")
+        return cls(coding_list, text)
+
+    def __str__(self) -> str:
+        tmp_str = "~".join(str(one_coding) for one_coding in self.coding)
+        if self.text:
+            tmp_str += "|" + self.text
+        return tmp_str
+
+class UsageContext():
+    """UsageContext in the form 'code|type|value', e.g.
+    'http://example.org/cs^^c1^Context one^|CodeableConcept|http://example.org/cs^^v1^Value one^|some text'.
+    The code is a Coding (see CodeableConcept). Only the type CodeableConcept is supported, the value is a CodeableConcept.
+    """
+    supported_types = ("CodeableConcept",)
+
+    def __init__(self, code=None, type=None, value=None):
+        self.code = code # Coding
+        self.type = type
+        self.value = value # CodeableConcept
+
+    @classmethod
+    def from_string(cls, value):
+        import sys
+        splitted_value = value.split('|', 2)
+        if len(splitted_value) != 3 or not splitted_value[0] or not splitted_value[2]:
+            sys.exit("Invalid useContext '" + value + "': expected 'code|type|value' with the code as 'system^version^code^display^userSelected'.")
+        if splitted_value[1] not in cls.supported_types:
+            sys.exit("Invalid useContext '" + value + "': the type '" + splitted_value[1] + "' is not supported, expected one of: " + ", ".join(cls.supported_types) + ".")
+        return cls(_parse_coding_or_exit(splitted_value[0], "useContext", value), splitted_value[1], CodeableConcept.from_string(splitted_value[2], "useContext"))
+
+    def __str__(self) -> str:
+        return str(self.code) + "|" + self.type + "|" + str(self.value)
 
 class CMGroup():
     def __init__(self):
