@@ -1179,7 +1179,7 @@ class PropCsvAndMaster():
 
         # if file is new, add headers
         try:
-            f = open(csvFilename)
+            f = open(csvFilename, encoding='utf-8-sig')
             f.close()
         except IOError:
             with open(csvFilename, 'a', encoding="utf8") as csvfile:
@@ -1187,8 +1187,9 @@ class PropCsvAndMaster():
 
         # file is existent, open and read into a dict with the second column as key
         import csv
-        reader = csv.reader(open(csvFilename), quoting=csv.QUOTE_NONE)
-        mydict = {row[1]:row for row in reader}
+        with open(csvFilename, encoding='utf-8-sig') as csvfile:
+            reader = csv.reader(csvfile, quoting=csv.QUOTE_NONE)
+            mydict = {row[1]:row for row in reader}
 
         # overwrite the first row with the now valid columns stated here
         mydict["canonical"] = terminology_metadata_csv_columns
@@ -1219,13 +1220,16 @@ class PropCsvAndMaster():
     def resolveTerminologyMapping(self, search_column, search_value, target_column, error_message=None, error_value=None):
         # check if the needed argument is given
         if not hasattr(self, "processedTerminologies"):
+            # without an error_message the value is optional, e.g. the version of a code system
+            if not error_message:
+                return error_value
             import sys
-            sys.exit('An outdated csv needs a terminologies list for gaining OIDs, given with "-appndProcTermTo".\n')
+            sys.exit('For "%s" a terminologies list is needed for gaining the %s, given with "-appndProcTermTo".\n' % (search_value, target_column))
 
         # import the csv when its the first time used
         if type(self.processedTerminologies) is not list:
             import csv
-            with open(self.processedTerminologies, 'r', newline='') as file:
+            with open(self.processedTerminologies, 'r', newline='', encoding='utf-8-sig') as file:
                 csvFile = csv.DictReader(file, delimiter=',')
                 self.processedTerminologies = []
                 # displaying the contents of the CSV file

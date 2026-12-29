@@ -361,6 +361,9 @@ class SystemOid():
     profile_canonical = 'http://hl7.at/fhir/HL7ATCoreProfiles/4.0.1/StructureDefinition/at-core-valueset'
     extension_canonical = 'http://hl7.at/fhir/HL7ATCoreProfiles/4.0.1/StructureDefinition/at-core-ext-valueset-systemoid'
 
+    # elements the extension belongs to, like StructureDefinition.context in FHIR
+    context = ('ValueSet.compose.include', 'ValueSet.expansion.contains')
+
     # specify, if this extension may be exported more than once in the same place
     allow_export_multiple = False
 

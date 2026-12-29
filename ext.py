@@ -4,6 +4,9 @@ import prop_csv_and_master as pcam
 class ReplacedBy():
     extension_canonical = 'http://hl7.org/fhir/StructureDefinition/codesystem-replacedby'
 
+    # elements the extension belongs to, like StructureDefinition.context in FHIR
+    context = ('CodeSystem.concept',)
+
     # specify, if this extension may be exported more than once in the same place
     allow_export_multiple = False
 
@@ -20,6 +23,9 @@ class ReplacedBy():
 
 class ConceptOrder():
     extension_canonical = 'http://hl7.org/fhir/StructureDefinition/valueset-conceptOrder'
+
+    # elements the extension belongs to, like StructureDefinition.context in FHIR
+    context = ('ValueSet.compose.include.concept', 'ValueSet.expansion.contains')
 
     # specify, if this extension may be exported more than once in the same place
     allow_export_multiple = True
