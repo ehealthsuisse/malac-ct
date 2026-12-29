@@ -26,7 +26,6 @@ from lxml import etree as etree_
 import fhir4_valueset_super as supermod
 import prop_csv_and_master as pcam
 import fhir4_cs_vs_cm as f4csvscm
-import ext
 import ext_aut
 
 def parsexml_(infile, parser=None, **kwargs):
@@ -682,13 +681,8 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
                 if the_version:
                     the_include.set_version(stringSub(value=the_version))
                 the_system_dict[system_key] = the_include
-                # export SystemOid extension
-                if not f4csvscm.exporto_extension(globals(), the_include, one_concept, ext_aut.SystemOid.extension_canonical):
-                    # add the extension if it has been explicitly activated
-                    if ext_aut.SystemOid.extension_canonical in self.activated_extension_dict:
-                        ext_aut.SystemOid.add_extension(one_concept, self.gainOidFromCanonical(the_system))
-                        if f4csvscm.exporto_extension(globals(), the_include, one_concept, ext_aut.SystemOid.extension_canonical):
-                            self.applied_extension_list.append(ext_aut.SystemOid.extension_canonical)
+                ValueSet.add_activated_system_oid(self, one_concept, the_system)
+                f4csvscm.exporto_extensions(globals(), the_include, one_concept, 'ValueSet.compose.include')
             else:
                 the_include = the_system_dict[system_key]
 
@@ -711,8 +705,7 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
                 if tmp := one_concept.designation:
                     the_concept.set_designation(f4csvscm.exporto_concept_designation(globals(), ValueSet_DesignationSub, tmp))
 
-                # export conceptOrder extension
-                f4csvscm.exporto_extension(globals(), the_concept, one_concept, ext.ConceptOrder.extension_canonical)
+                f4csvscm.exporto_extensions(globals(), the_concept, one_concept, 'ValueSet.compose.include.concept')
 
                 the_include.add_concept(the_concept)
             # if one_concept has got filters they will be transformed into ValueSet_Filter (i.e. ValueSet.compose.include.filter or ValueSet.compose.exclude.filter)
@@ -741,6 +734,14 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
 
         return do_expansion
 
+    def add_activated_system_oid(self, concept, system):
+        """Add the SystemOid extension to the concept, if it has been explicitly activated and does not exist yet."""
+        url = ext_aut.SystemOid.extension_canonical
+        if url in self.activated_extension_dict and not concept.has_extension(url):
+            ext_aut.SystemOid.add_extension(concept, self.gainOidFromCanonical(system))
+            if concept.has_extension(url):
+                self.applied_extension_list.append(url)
+
     def exporto_expansion(self, concept_list):
         """Export information from the given concept_list to ValueSet.expansion.
 
@@ -757,15 +758,8 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
                 if one_system:
                     the_concept.set_system(uriSub(value=one_system))
 
-                    # export SystemOid extension
-                    if not f4csvscm.exporto_extension(globals(), the_concept, one_concept, ext_aut.SystemOid.extension_canonical):
-                        # add the extension if it has been explicitly activated
-                        if ext_aut.SystemOid.extension_canonical in self.activated_extension_dict:
-                            ext_aut.SystemOid.add_extension(one_concept, self.gainOidFromCanonical(one_system))
-                            if f4csvscm.exporto_extension(globals(), the_concept, one_concept, ext_aut.SystemOid.extension_canonical):
-                                self.applied_extension_list.append(ext_aut.SystemOid.extension_canonical)
-                    # export conceptOrder extension
-                    f4csvscm.exporto_extension(globals(), the_concept, one_concept, ext.ConceptOrder.extension_canonical, is_expansion=True)
+                    ValueSet.add_activated_system_oid(self, one_concept, one_system)
+                    f4csvscm.exporto_extensions(globals(), the_concept, one_concept, 'ValueSet.expansion.contains')
 
                 if tmp := one_concept.abstract:
                     the_concept.set_abstract(booleanSub(value=tmp))
