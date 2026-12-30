@@ -59,6 +59,27 @@ Only FHIR R4 is written. Elements that exist only in R5 are written with the cro
 
 The package has to be available when validating the result. Converting FHIR to spreadCT is possible for every ConceptMap that only uses the elements above, a group with an `unmapped.relationship` leads to an error.
 
+## ValueSets with filters and expansions
+In propCSV and spreadCT every row is an entry of the ValueSet:
+
+| Row | FHIR |
+|---|---|
+| `system` and `filter` (`property\|op\|value`, one column per filter), no `code` | `compose.include` with a `filter`. Filters in the same row are combined with "and", several rows with "or". |
+| `system`, neither `code` nor `filter` | `compose.include` of the whole code system |
+| `code` | a concept |
+
+With `exclude` = `true` a row is written to `compose.exclude`.
+
+MaLaC-CT can not evaluate a filter. If a ValueSet has a filter or includes a whole code system, the code system of a concept shows where it belongs to:
+
+- The code system also has a filter or is included as a whole: the concept is part of the expansion.
+- Any other code system: the concept is listed in the definition.
+- FHIR only gets an `expansion`, if there are concepts for every filter and every whole code system. Otherwise the expansion would not be complete, so all concepts are listed in the definition.
+
+So filters and expansions are kept between FHIR, propCSV and spreadCT. The only realistic exception is a FHIR ValueSet that lists concepts of a code system and also has a filter for the same code system: these concepts are read from propCSV and spreadCT as part of the expansion. A warning names them when the table is written, and `-rtI` does not rewrite such a ValueSet.
+
+The other formats do not support filters and whole code systems, they only get the concepts: those of the expansion, if there is one, otherwise only the listed ones. A warning names these formats. `compose.include.valueSet` is not supported.
+
 ## Profiles
 MaLaC-CT can check and complete a terminology according to a FHIR profile. Supported are `ShareableCodeSystem`, `ShareableValueSet` and `ShareableConceptMap`. The compliance is never active by default, without activation a terminology is converted unchanged.
 
@@ -107,7 +128,9 @@ The artefacts are written to the directory `<name>.roundtrip` next to the output
 
 The console shows `Round trip check: no differences` or one line per format with the number of added and removed lines or the error of the step (`export B`, `re-import B` or `export A1`). With `-rtPrint` the content of the diffs is printed as well. The differences are created with `git diff --no-index`, so `git` has to be on the PATH, otherwise the comparison is skipped. XLSX files are compared sheet by sheet as CSV. A failing check never stops the conversion, it only prints a warning. The check is slow for large terminologies, `-rtSkip` turns it off.
 
-With `-rtI` the input is overwritten with A0 (e.g. trimmed and sorted), but only if the round trip over `.4.fhir.json` (for FHIR inputs over `.1.propcsv.csv`) shows no difference, so that the rewrite loses nothing. The console tells why an input was not rewritten, and with `-rtPrint` the changes made to the input are printed. Elements that the parser of the input format does not support (e.g. `text`, `contained` and `extension` of a FHIR resource) are not part of A0 and the comparison does not show them, so `-rtI` removes them from the input, see #29.
+With `-rtI` the input is overwritten with A0 (e.g. trimmed and sorted), but only if the round trip over `.4.fhir.json` (for FHIR inputs over `.1.propcsv.csv`) shows no difference, so that the rewrite loses nothing. The console tells why an input was not rewritten, and with `-rtPrint` the changes made to the input are printed. Elements that the parser of the input format does not support (e.g. `text`, `contained`, `extension` and `meta.source` of a FHIR resource) are not part of A0, so the comparison of A0 and A1 does not show them. For FHIR inputs the input is compared with A0 as well, and a warning names every element that gets lost. `-rtI` still rewrites the input without these elements and names them again, see #29. With `-rtSkip` there is no such warning.
+
+FHIR JSON files and the CSV of `-appndProcTermTo` have to be encoded in UTF-8.
 
 Formats that need the OIDs of the used code systems, e.g. the outdated CSV, can only be checked for a ValueSet if the processed terminologies are given with `-appndProcTermTo`, otherwise the check of these formats reports an error. The check can also be started on its own with `python roundtrip.py -i INPUT -d DIRECTORY`.
 
@@ -115,5 +138,8 @@ Formats that need the OIDs of the used code systems, e.g. the outdated CSV, can 
 `python -m pytest tests` runs the tests, `pytest` and `git` have to be installed. Every `tests/*.1.propcsv.csv` is a fixture, there is a minimal and a maximal one for CodeSystem, ValueSet and ConceptMap. The expected result of the round trip of every fixture is stored in `tests/expected/<fixture>/`: `normalize.diff`, a `<ending>.diff` per format with differences and an `errors.json` with the formats that are known to fail (step and type of the error). The ValueSet fixtures use `tests/terminologies.csv` for the OIDs. If the behavior changes on purpose, run the tests with the environment variable `ROUNDTRIP_UPDATE_EXPECTED=1`, which rewrites `tests/expected`, and review the result with `git diff tests/expected`. Errors of the Python code itself (e.g. an `IndentationError`) are never stored as expected.
 ## How to expand
 The easy expandability is given by descending from the prop_csv_and_master.py . All the getter, the parse and the exporto function should be implemented, to convert your new classification. Don't forget to add the new classification to the malac_ct.py argument handling!
+
+A new extension of a concept needs a class in one of the files `ext*.py` (`ext_aut.py` for Austria) and an entry with its URL in `extensions_dict` of malac_ct.py. The class states in `context` to which elements the extension belongs, e.g. `ValueSet.compose.include.concept`. FHIR and FSH write it there, and the module is only loaded, if the extension is used. Unknown extensions are only kept in propCSV, spreadCT and ClaML 2, for all other formats a warning names them.
+
 ## Class Diagramm
 ![Class Diagramm](class_diagram.png "Class_Diagram")

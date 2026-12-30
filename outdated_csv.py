@@ -224,7 +224,7 @@ class OutdatedCsv1(pcam.PropCsvAndMaster):
         # needed for writing the orderNuber if its a valueset
         runningOrderNumber = 0
         tmpDict = self.buildConceptDictWithAttr("code")
-        for oneConcept in self.get_concept():
+        for oneConcept in self.get_concept_with_code():
             # writing csv-code
             conceptRow = [oneConcept.code or ""]
 
