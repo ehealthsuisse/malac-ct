@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - #22 `count` is only written for CodeSystems in `.1.propcsv.csv`, `.1.propcsv.xlsx` and `.1.spreadct.xlsx`, a ValueSet no longer gets this meta value, because a ValueSet read from FHIR does not have it either.
 - #34 If a ValueSet has a filter or a whole code system and also an expansion, both are kept when converting between FHIR, propCSV and spreadCT. The other formats still only get the concepts, a warning names these formats. In propCSV and spreadCT the code system shows where a concept belongs to, see the readme. A warning names concepts for which this is not possible.
 - #35 The readme explains how to use one filter for SNOMED CT, if a ValueSet in propCSV or spreadCT needs single concepts and also a filter for the same code system.
+- #29 propCSV and spreadCT: a warning names unknown metadata, rows of a CodeSystem without a code and additional sheets, they were lost without a message, also from the input with `-rtI`. The readme lists the changes of `-rtI` that are intended.
 - #22 The conversion timestamp (`-convTs`, default is the current time) is always set, it is also used as `ValueSet.expansion.timestamp`. Before, it was only set with `-appndProcTermTo`, so writing a ValueSet with a hierarchy to FHIR failed without it.
 
 ### Fixed
@@ -44,6 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - #32 FHIR ValueSets without a `compose` can be read, they ended with a `RecursionError`. If there is only an `expansion`, its concepts are also written to the `compose`, with a message.
 - #32 propCSV and spreadCT: a property code may be equal to another metadata value (e.g. the `id`), a property value may contain a `|`, and a CodeSystem or ValueSet without concepts can be read. All of them ended with an error.
 - #33 propCSV and spreadCT: a real Excel date cell for `date` ended with an error, it is converted now as described in the readme.
+- #29 A propCSV in UTF-8 is read correctly. Since October 2023 its umlauts and accents were corrupted without a message, and a file with a BOM ended with an error.
+- #29 The `expansion` of a FHIR ValueSet keeps its `timestamp`, if `-convTs` is not used. It was replaced by the time of the conversion, so `-rtI` changed the input every time. With `-appndProcTermTo` an unchanged ValueSet keeps the timestamp of this CSV again.
+- #29 A warning with characters that the console or a log file does not know (e.g. `Łódź` with cp1252 on Windows) made the round trip check fail, after `-rtI` had already deleted the named content from the input. Such characters are written as `\u0141` now.
+- #29 ValueSet: the metadata `inactive` of propCSV and spreadCT is read, and `false` is kept (`ValueSet.compose.inactive`).
 - #22 `false` was turned into `true` when writing FHIR: CodeSystem `compositional`, `versionNeeded`, boolean concept properties (e.g. `active`) and ValueSet `immutable`. In the propCSV formats `false` in the columns `abstract`, `inactive` and `exclude` of a ValueSet was read as `true`.
 - #22 ConceptMap: `identifier` (cardinality 0..1 in FHIR R4) made writing and reading FHIR fail, the first identifier is written now.
 - #22 ConceptMap: properties that are only used in targets are now declared in the meta of `.1.propcsv.csv`, `.1.propcsv.xlsx` and `.1.spreadct.xlsx`, so that their type is kept (e.g. `integer` was read as `string`).

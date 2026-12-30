@@ -288,6 +288,13 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
                 return tmp.get_value()
         return None
 
+    def get_expansion_timestamp(self):
+        """Return ValueSet.expansion.timestamp.
+        """
+        if (tmp := super().get_expansion()) and (tmp := tmp.get_timestamp()):
+            return tmp.get_value()
+        return None
+
     @pcam.trim_output
     @pcam.normalize_concepts_output
     def get_concept(self):
@@ -576,7 +583,7 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
             the_compose = ValueSet.create_compose_if_not_existent(valueset)
             the_compose.set_lockedDate(dateSub(value=tmp))
 
-        if tmp := self.get_inactive():
+        if (tmp := pcam.parse_boolean(self.get_inactive(), "inactive")) is not None:
             the_compose = ValueSet.create_compose_if_not_existent(valueset)
             the_compose.set_inactive(booleanSub(value=tmp))
 

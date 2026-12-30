@@ -153,9 +153,21 @@ The artefacts are written to the directory `<name>.roundtrip` next to the output
 
 The console shows `Round trip check: no differences` or one line per format with the number of added and removed lines or the error of the step (`export B`, `re-import B` or `export A1`). With `-rtPrint` the content of the diffs is printed as well. The differences are created with `git diff --no-index`, so `git` has to be on the PATH, otherwise the comparison is skipped. XLSX files are compared sheet by sheet as CSV. A failing check never stops the conversion, it only prints a warning. The check is slow for large terminologies, `-rtSkip` turns it off.
 
-With `-rtI` the input is overwritten with A0 (e.g. trimmed and sorted), but only if the round trip over `.4.fhir.json` (for FHIR inputs over `.1.propcsv.csv`) shows no difference, so that the rewrite loses nothing. The console tells why an input was not rewritten, and with `-rtPrint` the changes made to the input are printed. Elements that the parser of the input format does not support (see [Elements that are not kept](#elements-that-are-not-kept)) are not part of A0, so the comparison of A0 and A1 does not show them. For FHIR inputs the input is compared with A0 as well, and a warning names every element that gets lost. `-rtI` still rewrites the input without these elements and names them again, see #29. With `-rtSkip` there is no such warning.
+With `-rtI` the input is overwritten with A0 (e.g. trimmed and sorted), but only if the round trip over `.4.fhir.json` (for FHIR inputs over `.1.propcsv.csv`) shows no difference, so that the rewrite loses nothing. The console tells why an input was not rewritten, and with `-rtPrint` the changes made to the input are printed. Elements that the parser of the input format does not support (see [Elements that are not kept](#elements-that-are-not-kept)) are not part of A0, so the comparison of A0 and A1 does not show them. For FHIR, propCSV and spreadCT the input is compared with A0 as well, and a warning names everything that gets lost. In a table these are unknown metadata (e.g. a typo), rows of a CodeSystem without a code and additional sheets. `-rtI` still rewrites the input without these elements and names them again. With `-rtSkip` there is no such warning.
 
-FHIR JSON files and the CSV of `-appndProcTermTo` have to be encoded in UTF-8.
+These changes of `-rtI` are intended and lose nothing, so there is no warning. If `-rtI` is used again, it does not change the file any more:
+
+* Texts are cleaned, see [Text normalization](#text-normalization).
+* Metadata, columns and concepts get the order MaLaC-CT uses, and a CodeSystem gets its `count`.
+* CodeSystem and ValueSet: a column with the name of a property or designation is written as a column `property` or `designation`.
+* A FHIR ValueSet that only lists concepts gets an `expansion` with these concepts.
+* A propCSV is written with LF as line ending and in cp1252, or in UTF-8 if it contains characters that cp1252 does not have.
+
+An XLSX file is written again completely, so its formatting and comments get lost without a warning.
+
+FHIR JSON files and the CSV of `-appndProcTermTo` have to be encoded in UTF-8. A propCSV can be encoded in UTF-8 (with or without BOM) or in cp1252, which Excel uses for a CSV on Windows.
+
+The `expansion` of a FHIR ValueSet keeps its `timestamp`, because MaLaC-CT only copies it. Otherwise the `timestamp` is the time of the conversion. `-convTs` replaces both. With `-appndProcTermTo` it is the `metadata-change-timestamp` of the ValueSet in this CSV, which only changes together with its metadata.
 
 Formats that need the OIDs of the used code systems, e.g. the outdated CSV, can only be checked for a ValueSet if the processed terminologies are given with `-appndProcTermTo`, otherwise the check of these formats reports an error. The check can also be started on its own with `python roundtrip.py -i INPUT -d DIRECTORY`.
 

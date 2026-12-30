@@ -252,16 +252,16 @@ def main() -> None:
     # activate the requested profiles (-prof and meta.profile of the input) and apply their checks
     prof.apply_shareable_compliance(input, args.profile)
 
-    # the expansion timestamp of a ValueSet is needed in any case, not only to append to the processed terminologies
+    # append to all processedTerminology lists, an unchanged terminology keeps its timestamp
     timestamp = args.conversionTimestamp if args.conversionTimestamp else default_conversion_timestamp()
-    if not getattr(input, "metadata_change_timestamp", None):
-        input.metadata_change_timestamp = timestamp
-
-    # append to all processedTerminology lists
     if args.appendProcessedTerminologyTo:
         input.processedTerminologies = args.appendProcessedTerminologyTo[0]
         for csv2AppendTo in args.appendProcessedTerminologyTo:
             timestamp = input.appendMetaDataTo(csv2AppendTo, timestamp)
+
+    # the expansion timestamp of a ValueSet is needed in any case. An expansion of the input is only copied, so it keeps its timestamp
+    if not getattr(input, "metadata_change_timestamp", None):
+        input.metadata_change_timestamp = args.conversionTimestamp or input.get_expansion_timestamp() or timestamp
 
     # sort the input
     if 'CodeSystem-' in input.filename:
@@ -339,4 +339,6 @@ def main() -> None:
     print("-------------------- MaLaC-CT ended --------------------")
 
 if __name__ == "__main__":
+    # a message may contain characters that the console or a log file does not know, e.g. with cp1252 on Windows
+    sys.stdout.reconfigure(errors="backslashreplace")
     main()

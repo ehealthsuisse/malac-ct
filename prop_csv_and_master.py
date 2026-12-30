@@ -155,6 +155,19 @@ def is_valid_fhir_datetime(value):
             return False
     return True
 
+def detect_encoding(path):
+    """Return the encoding of a propCSV: UTF-8 with or without BOM, otherwise cp1252, which Excel uses for a CSV on Windows.
+
+    UTF-8 has to be tried first. Reading UTF-8 as cp1252 usually ends without an error, but with wrong umlauts and accents.
+    """
+    try:
+        with open(path, 'r', encoding='utf-8-sig') as file:
+            for _ in file:
+                pass
+        return 'utf-8-sig'
+    except UnicodeDecodeError:
+        return 'cp1252'
+
 def parse_datetime(value, element_name, place):
     """Check a FHIR dateTime of the metadata and return it as given. The date of a real Excel date cell is converted.
 
@@ -186,7 +199,7 @@ class PropCsvAndMaster():
     # following are use only in malac-ct
     parenting_by = None
 
-    def __init__(self, inFile = None, encoding='cp1252', file_style=FileStyle.propCSV):
+    def __init__(self, inFile = None, encoding=None, file_style=FileStyle.propCSV):
         self.resource = Resource
         self.id = None
         self.profiles = []
@@ -222,7 +235,7 @@ class PropCsvAndMaster():
         # following are used only in ValueSets
         self.immutable = None
         self.lockeddate = None
-        self.inactive = False
+        self.inactive = None
         # following are used only in CodeSystems
         self.casesensitive = None
         self.valueset = None
@@ -241,9 +254,7 @@ class PropCsvAndMaster():
                     inFile = inFile.replace(".data.1.spreadct.csv",".meta.1.spreadct.csv")
                     encoding = "utf-8"
 
-                # usally open file with special encoding because of Excel compatibility,
-                # see https://stackoverflow.com/questions/6588068/which-encoding-opens-csv-files-correctly-with-excel-on-both-mac-and-windows
-                with open(inFile, 'r', encoding=encoding) as csvfile:
+                with open(inFile, 'r', encoding=encoding or detect_encoding(inFile)) as csvfile:
                     # creating dictreader object
                     file = csv.reader(csvfile, quotechar='"', delimiter=';')
 
@@ -296,6 +307,7 @@ class PropCsvAndMaster():
                         if 'purpose' == metaObj: self.purpose = metaList[1][i]
                         if 'copyright' == metaObj: self.copyright = metaList[1][i]
                         if 'immutable' == metaObj: self.immutable = metaList[1][i]
+                        if 'inactive' == metaObj: self.inactive = parse_boolean(metaList[1][i], "inactive")
                         if 'lockedDate' == metaObj: self.lockeddate = metaList[1][i]
                         if 'caseSensitive' == metaObj: self.casesensitive = metaList[1][i]
                         if 'valueSet' == metaObj: self.valueset = metaList[1][i]
@@ -408,7 +420,7 @@ class PropCsvAndMaster():
                                     elif 'inactive' == headingList[i]:
                                         if row[i].strip().lower() in ("true", "yes", "1"):
                                             tempConcept.inactive = True
-                                            self.inactive = True
+                                            if self.inactive is None: self.inactive = True
                                     elif 'exclude' == headingList[i]:
                                         if row[i].strip().lower() in ("true", "yes", "1"):
                                             tempConcept.exclude = True
@@ -486,9 +498,9 @@ class PropCsvAndMaster():
 
                         for one_concept in self.concept:
                             self.add_children_to_CS_concept(concept_dict, one_concept)
-            except UnicodeDecodeError:
-                print(" (because of some DecodeError, this terminology will be read again in utf-8 instead of cp1252)")
-                return PropCsvAndMaster.__init__(self, inFile, encoding='utf-8')
+            except UnicodeDecodeError as error:
+                import sys
+                sys.exit("The encoding of " + str(inFile) + " is neither UTF-8 nor cp1252: " + str(error))
         self.check_duplicate_codes()
 
     def check_duplicate_codes(self):
@@ -1037,6 +1049,10 @@ class PropCsvAndMaster():
     def get_copyright(self):
         return self.copyright if hasattr(self,"copyright") else None
 
+    def get_expansion_timestamp(self):
+        """Return the timestamp of the expansion of the input, only FHIR has one."""
+        return None
+
     def get_resource_extension(self):
         return self.resource_extension if hasattr(self,"resource_extension") else {}
 
@@ -1426,7 +1442,7 @@ class PropCsvAndMaster():
         csv_meta.extend(self.get_resource_extension().items())
         if (tmp := parse_boolean(self.get_immutable(), "immutable")) is not None: csv_meta.append(("immutable",str(tmp).lower()))
         if tmp := self.get_lockeddate(): csv_meta.append(("lockedDate",tmp))
-        if tmp := self.get_inactive(): csv_meta.append(("inactive",tmp))
+        if (tmp := parse_boolean(self.get_inactive(), "inactive")) is not None: csv_meta.append(("inactive",tmp))
         if (tmp := parse_boolean(self.get_casesensitive(), "caseSensitive")) is not None: csv_meta.append(("caseSensitive",str(tmp).lower()))
         if tmp := self.get_valueset(): csv_meta.append(("valueSet",tmp))
         if tmp := self.get_hierarchymeaning(): csv_meta.append(("hierarchyMeaning",tmp.value))

@@ -27,6 +27,7 @@ from xml.etree import ElementTree
 
 import malac_ct
 import prof
+import prop_csv_and_master as pcam
 
 
 class GitNotFoundError(Exception):
@@ -189,8 +190,51 @@ def get_lost_elements(input_path, a0_file):
 
     for path, value in find_lost(resource, resource[0])[1]:
         lost.setdefault(path, []).extend([value] if value else [])
-    return [path + (" (" + ", ".join(values[:10]) + (" and " + str(len(values) - 10) + " more" if len(values) > 10 else "") + ")" if values else "")
-            for path, values in lost.items()]
+    return _name_lost(lost)
+
+
+def _name_lost(lost):
+    """Return the names of a dictionary with the kind of the element as key and its lost values, e.g. CodeSystem.concept (a, b)."""
+    return [name + (" (" + ", ".join(values[:10]) + (" and " + str(len(values) - 10) + " more" if len(values) > 10 else "") + ")" if values else "")
+            for name, values in lost.items()]
+
+
+def _read_table(path):
+    """Return the metadata (name, value), the rows without the header and the names of all other sheets of a propCSV or spreadCT."""
+    sheets = {}
+    with tempfile.TemporaryDirectory() as directory:
+        for sheet_name, file_name in _stage(Path(path), Path(directory)).items():
+            csv_path = Path(directory) / file_name
+            with open(csv_path, newline="", encoding=pcam.detect_encoding(csv_path)) as csv_file:
+                sheets[sheet_name] = [[" ".join(cell.split()) for cell in row] for row in csv.reader(csv_file, delimiter=";")]
+    if ".spreadct." in Path(path).name:
+        return [row[:2] for row in sheets.pop("meta")], sheets.pop("data")[1:], list(sheets)
+    names, values, *rows = sheets.pop(next(iter(sheets)))
+    # the header is below the row that separates it from the metadata
+    return list(zip(names, values)), rows[:1] + rows[2:], list(sheets)
+
+
+def get_lost_table_content(input_path, a0_file):
+    """Return the metadata, rows and sheets of a propCSV or spreadCT that are not part of A0, e.g. unknown metadata or a row without a code."""
+    metadata, rows, sheets = _read_table(input_path)
+    a0_metadata, a0_rows, _ = _read_table(a0_file)
+    a0_names = [name for name, _ in a0_metadata]
+    a0_cells = {cell for row in a0_rows for cell in row if cell}
+
+    lost_names = []
+    # the count of a ValueSet is not written, because it only repeats the number of rows
+    names = [name for name, value in metadata if value and name != "count"]
+    for name in sorted(names, key=lambda name: name not in a0_names):
+        # every name of A0 is used once, some metadata may be numbered in the input, e.g. contact1
+        if a0_name := name if name in a0_names else next((a0_name for a0_name in a0_names if a0_name and name.startswith(a0_name)), None):
+            a0_names.remove(a0_name)
+        else:
+            lost_names.append(name)
+
+    lost = {"metadata": lost_names,
+            "row without a code": [" | ".join(filter(None, row)) for row in rows if any(row) and a0_cells.isdisjoint(row)],
+            "sheet": sheets}
+    return _name_lost({name: values for name, values in lost.items() if values})
 
 
 def _count_changes(patch):
@@ -311,9 +355,9 @@ def prepare_input(input_path, fhir_ig_url=None, extensions=None, cli_prof=None, 
     if processed_terminologies is not None:
         prepared.processedTerminologies = processed_terminologies
 
-    # like malac_ct.main: the timestamp of the conversion is also the expansion timestamp of a ValueSet
+    # like malac_ct.main: without an expansion in the input, the timestamp of the conversion is the expansion timestamp of a ValueSet
     if not getattr(prepared, "metadata_change_timestamp", None):
-        prepared.metadata_change_timestamp = malac_ct.default_conversion_timestamp()
+        prepared.metadata_change_timestamp = prepared.get_expansion_timestamp() or malac_ct.default_conversion_timestamp()
 
     if 'CodeSystem-' in prepared.filename:
         prepared.sortConceptsExpandStyle()
@@ -397,6 +441,8 @@ def run_roundtrip(prepared_input, input_path, work_dir, argument_language=None, 
     result.a0_file = a0_file
     if input_ending in FHIR_ENDINGS:
         result.lost_elements = get_lost_elements(input_path, a0_file)
+    elif input_ending.endswith((".csv", ".xlsx")) and "outdated" not in input_ending:
+        result.lost_elements = get_lost_table_content(input_path, a0_file)
     result.normalize_diff = diff_or_none(input_path, a0_file, work_dir / (name + ".normalize.diff"), "A", "A0")
 
     # B and A1 for every output format
@@ -574,4 +620,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="backslashreplace") # see malac_ct.py
     sys.exit(main())
