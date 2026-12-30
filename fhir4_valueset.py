@@ -26,7 +26,6 @@ from lxml import etree as etree_
 import fhir4_valueset_super as supermod
 import prop_csv_and_master as pcam
 import fhir4_cs_vs_cm as f4csvscm
-import ext
 import ext_aut
 
 def parsexml_(infile, parser=None, **kwargs):
@@ -299,6 +298,8 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
             return tmp
         else:
             self.concept = []
+            # see get_compose_and_expansion
+            self.only_in_compose, self.only_in_expansion = set(), set()
 
             if tmp := super().get_compose():
                 compose = tmp
@@ -314,6 +315,7 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
             # concept's code as key will be created in order to add information
             # which will be retrieved from ValueSet.expansion.contains
             concept_code_dict = self.buildConceptDictWithAttr('code', 'system')
+            only_in_compose = self.concept
 
             # parse ValueSet.expansion.contains for retrieving information about
             # possible hierarchies
@@ -327,21 +329,33 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
                     # duplicate check for parentless codes
                     self.check_parentless_for_duplicates(concept_code_dict)
                     
-                    # subtract/delete all concepts from self.concept that are in the expand and add these concepts on the end of the list
-                    # this is only done for the case, that an (invalid) fhir xml got more concepts in the include than in the expansion
-                    self.concept = the_from_expand_sorted_list + list(set(self.concept) - set(the_from_expand_sorted_list))
+                    # add everything that is not part of the expansion on the end of the list: filters, whole code systems, excluded concepts
+                    # and, in an (invalid) fhir xml, concepts of the include that are missing in the expansion
+                    ids_in_expansion = {id(concept) for concept in the_from_expand_sorted_list}
+                    only_in_compose = [concept for concept in self.concept if id(concept) not in ids_in_expansion]
+                    self.concept = the_from_expand_sorted_list + only_in_compose
 
-                    # remove intensionale placeholder (code=None) if expansion read here is successful
-                    before = len(self.concept)
-                    self.concept = [
-                        c for c in self.concept
-                        if not getattr(c, 'is_intensional_placeholder', False)
-                    ]
-                    removed = before - len(self.concept)
-                    if removed:
-                        print(" (because of an existing expansion in this intentional valueset, the CLD will be ignored and the expansion will be processed instead)")
-                    
+                    # an include with only ValueSet.compose.include.valueSet can not be converted, so the concepts of the expansion have to
+                    # be written to the compose instead of the definition
+                    has_reference = any(not concept.code and not concept.is_definition() for concept in self.concept)
+                    if has_reference or not any(concept.is_definition() for concept in self.concept):
+                        if has_reference:
+                            print(" (because of an existing expansion in this intentional valueset, the CLD will be ignored and the expansion will be processed instead)")
+                        self.concept = [concept for concept in self.concept if concept.code]
+                        self.only_in_compose, self.only_in_expansion = set(), set()
+                        return self.concept
+
+            # without an expansion, the listed concepts are only the complete ValueSet if there are no filters and whole code systems
+            if any(concept.is_definition() for concept in self.concept):
+                self.only_in_compose = set(only_in_compose)
+
             return self.concept
+
+    def get_compose_and_expansion(self):
+        """FHIR has separate lists for the compose and the expansion, so nothing has to be derived."""
+        concepts = self.get_concept()
+        return ([concept for concept in concepts if concept not in self.only_in_expansion],
+                [concept for concept in concepts if concept.code and not concept.exclude and concept not in self.only_in_compose])
 
     def check_parentless_for_duplicates(self, dict):
         seen_codes = []
@@ -377,6 +391,13 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
 
             # check if either concepts or filters have been present for one_include
             include_all_valueset = True
+
+            # NOT SUPPORTED ValueSet_Include.valueSet
+            # Without the reference, a filter or a whole code system would contain more concepts than the original, so such an include is
+            # only represented by an empty VSConcept.
+            if one_include.get_valueSet() and not one_include.get_concept():
+                the_concept_list.append(pcam.VSConcept())
+                continue
 
             # retrieve ValueSet_Include.concept
             if tmp := one_include.get_concept():
@@ -418,7 +439,7 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
                 the_concept.system = the_include_system
                 the_concept.version = the_include_version
                 the_concept.exclude = exclude
-                the_concept.is_intensional_placeholder = True
+                f4csvscm.parse_extension(the_concept, one_include)
 
                 # all filters that belong to this ValueSet_Include will be part
                 # of one pcam.VSConcept
@@ -438,16 +459,13 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
 
                 the_concept_list.append(the_concept)
 
-            # NOT SUPPORTED ValueSet_Include.valueSet
-
-            # if it is an "include all valueset" create a dummy VSConcept
-            # beware the subcase of an expansion: the concepts there will be used for the other formats, this element will be deleted for processing
+            # if it is an "include all valueset" create a VSConcept that only has a system
             if include_all_valueset:
                 the_concept = pcam.VSConcept()
                 the_concept.system = the_include_system
                 the_concept.version = the_include_version
                 the_concept.exclude = exclude
-                the_concept.is_intensional_placeholder = True
+                f4csvscm.parse_extension(the_concept, one_include)
 
                 the_concept_list.append(the_concept)
 
@@ -486,6 +504,7 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
                     # directly from expansion.contains data (code, system, version, display,
                     # designation), analogous to parse_include_information().
                     the_concept = pcam.VSConcept()
+                    self.only_in_expansion.add(the_concept)
                     the_concept.code = tmp_code.get_value()
                     the_concept.system = tmp_system.get_value()
                     if tmp := one_contains.get_version():
@@ -573,10 +592,11 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
             the_compose = ValueSet.create_compose_if_not_existent(valueset)
 
             # create ValueSet.compose.include and/or ValueSet.compose.exclude
-            do_expansion = ValueSet.exporto_include_exclude(self, the_compose, tmp)
+            compose, expansion = self.get_compose_and_expansion()
+            ValueSet.exporto_include_exclude(self, the_compose, compose)
 
             # if an expansion shall be appended to the ValueSet definition
-            if do_expansion:
+            if expansion:
                 the_expansion = ValueSet_ExpansionSub()
 
                 # NOT SUPPORTED ValueSet_Expansion.identifier
@@ -590,8 +610,9 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
 
                 # NOT SUPPORTED ValueSet_Expansion.parameter
 
-                # the expansion will be created starting with those concepts which are at level=0 of a possible hierarchy
-                the_expansion.set_contains(ValueSet.exporto_expansion(self, list(filter(lambda concept: concept.level is not None and concept.level == 0, tmp))))
+                # the expansion will be created starting with those concepts which are at level=0 of a possible hierarchy,
+                # an excluded parent is not part of the expansion, so its children start there as well
+                the_expansion.set_contains(ValueSet.exporto_expansion(self, [concept for concept in expansion if concept.level == 0 or concept.parent and concept.parent.exclude]))
 
                 valueset.set_expansion(the_expansion)
 
@@ -625,16 +646,18 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
         the_compose -- Represents ValueSet.compose.
         concept_list -- List of pcam.VSConcepts which will be processed.
         """
-        do_expansion = False
-
         # dictionaries containing the concepts for each system + version
         system_include_dict = {}
         system_exclude_dict = {}
         # dummy system + version if a VSConcept has got neither system nor version
         no_system_no_version = 'NO_SYSTEM_NO_VERSION'
 
-        # building conceptDict for quickly sorting out duplicates
-        for one_concept in self.buildConceptDictWithAttr('code', 'system').values():
+        in_compose = set(concept_list)
+        # building conceptDict for quickly sorting out duplicates, it does not contain the filters and whole code systems
+        for one_concept in [*self.buildConceptDictWithAttr('code', 'system').values(), *(concept for concept in concept_list if concept.is_definition())]:
+            if one_concept not in in_compose:
+                continue
+
             exclude = one_concept.exclude
 
             # check if exclude is a valid value
@@ -671,6 +694,9 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
                 system_key = (the_system or 'None') + '#' + (the_version or 'None')
             else:
                 system_key = no_system_no_version
+            # filters of the same include are combined with "and", several includes with "or", so every definition entry needs its own include
+            if one_concept.is_definition():
+                system_key += '#' + str(id(one_concept))
 
             the_include = None
             # if the key does not yet exist in the dictionary a new ValueSet_Include
@@ -682,25 +708,13 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
                 if the_version:
                     the_include.set_version(stringSub(value=the_version))
                 the_system_dict[system_key] = the_include
-                # export SystemOid extension
-                if not f4csvscm.exporto_extension(globals(), the_include, one_concept, ext_aut.SystemOid.extension_canonical):
-                    # add the extension if it has been explicitly activated
-                    if ext_aut.SystemOid.extension_canonical in self.activated_extension_dict:
-                        ext_aut.SystemOid.add_extension(one_concept, self.gainOidFromCanonical(the_system))
-                        if f4csvscm.exporto_extension(globals(), the_include, one_concept, ext_aut.SystemOid.extension_canonical):
-                            self.applied_extension_list.append(ext_aut.SystemOid.extension_canonical)
+                ValueSet.add_activated_system_oid(self, one_concept, the_system)
+                f4csvscm.exporto_extensions(globals(), the_include, one_concept, 'ValueSet.compose.include')
             else:
                 the_include = the_system_dict[system_key]
 
             # if one_concept has got a code it will be transformed into a ValueSet_Concept (i.e. ValueSet.compose.include.concept or ValueSet.compose.exclude.concept)
             if tmp := one_concept.code:
-                # if concepts are explicitly stated within ValueSet.compose.include a ValueSet.expansion will be
-                # created with all those concepts from ValueSet.compose.include
-                #
-                # if exclude is false, do_expansion will become true
-                # if exclude is true, do_expansion will retain its current value
-                do_expansion |= not exclude
-
                 the_concept = ValueSet_ConceptSub()
 
                 the_concept.set_code(codeSub(value=tmp))
@@ -711,8 +725,7 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
                 if tmp := one_concept.designation:
                     the_concept.set_designation(f4csvscm.exporto_concept_designation(globals(), ValueSet_DesignationSub, tmp))
 
-                # export conceptOrder extension
-                f4csvscm.exporto_extension(globals(), the_concept, one_concept, ext.ConceptOrder.extension_canonical)
+                f4csvscm.exporto_extensions(globals(), the_concept, one_concept, 'ValueSet.compose.include.concept')
 
                 the_include.add_concept(the_concept)
             # if one_concept has got filters they will be transformed into ValueSet_Filter (i.e. ValueSet.compose.include.filter or ValueSet.compose.exclude.filter)
@@ -739,7 +752,13 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
         # set ValueSet.compose.exclude
         the_compose.set_exclude(list(system_exclude_dict.values()))
 
-        return do_expansion
+    def add_activated_system_oid(self, concept, system):
+        """Add the SystemOid extension to the concept, if it has been explicitly activated and does not exist yet."""
+        url = ext_aut.SystemOid.extension_canonical
+        if url in self.activated_extension_dict and not concept.has_extension(url):
+            ext_aut.SystemOid.add_extension(concept, self.gainOidFromCanonical(system))
+            if concept.has_extension(url):
+                self.applied_extension_list.append(url)
 
     def exporto_expansion(self, concept_list):
         """Export information from the given concept_list to ValueSet.expansion.
@@ -757,15 +776,8 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
                 if one_system:
                     the_concept.set_system(uriSub(value=one_system))
 
-                    # export SystemOid extension
-                    if not f4csvscm.exporto_extension(globals(), the_concept, one_concept, ext_aut.SystemOid.extension_canonical):
-                        # add the extension if it has been explicitly activated
-                        if ext_aut.SystemOid.extension_canonical in self.activated_extension_dict:
-                            ext_aut.SystemOid.add_extension(one_concept, self.gainOidFromCanonical(one_system))
-                            if f4csvscm.exporto_extension(globals(), the_concept, one_concept, ext_aut.SystemOid.extension_canonical):
-                                self.applied_extension_list.append(ext_aut.SystemOid.extension_canonical)
-                    # export conceptOrder extension
-                    f4csvscm.exporto_extension(globals(), the_concept, one_concept, ext.ConceptOrder.extension_canonical, is_expansion=True)
+                    ValueSet.add_activated_system_oid(self, one_concept, one_system)
+                    f4csvscm.exporto_extensions(globals(), the_concept, one_concept, 'ValueSet.expansion.contains')
 
                 if tmp := one_concept.abstract:
                     the_concept.set_abstract(booleanSub(value=tmp))

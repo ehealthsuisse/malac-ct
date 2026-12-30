@@ -1,5 +1,5 @@
 import sys
-from malac_ct import extensions_dict
+from malac_ct import extensions_dict, get_extension_urls
 import prop_csv_and_master as pcam
 import fhir4_codesystem as f4cs
 import fhir4_valueset as f4vs
@@ -793,6 +793,9 @@ def parse_extension(pcam_target, fhir_source, delete_extensions_in_target_with_s
                     the_extension.value = the_coding
                     # if source file is XML 'Sub' classes will be used. In case of JSON, however, the datatypes will be used directly (without 'Sub')
                     the_extension.type = pcam.ExtensionType(tmp if 'Sub' not in (tmp := type(one_value).__name__) else tmp.replace('Sub', ''))
+                else:
+                    # other types are not supported
+                    continue
 
                 pcam_target.extension.append(the_extension)
 
@@ -852,6 +855,14 @@ def exporto_extension(globals, fhir_target, pcam_source, extension_url, is_expan
         return False
     # in case no extensions could be written at all
     return False
+
+def exporto_extensions(globals, fhir_target, pcam_source, element):
+    """Write all extensions of the pcam_source that belong to the element to the fhir_target.
+
+    element -- the element of the fhir_target, e.g. ValueSet.compose.include, see context of the extension classes
+    """
+    for url in get_extension_urls(pcam_source, element):
+        exporto_extension(globals, fhir_target, pcam_source, url, is_expansion=element == "ValueSet.expansion.contains")
 
 class FHIR4CsVsCm:
     """Class serves as entrypoint for properly parsing and writing
@@ -913,18 +924,18 @@ class FHIR4CsVsCmJson():
     # just for calling the outer method (within )
     def parse(filename):
         import json
-        with open(filename,'r') as f:
-            if 'CodeSystem-' in filename:
-                fhir_res = utils.parse_json(f4cs.supermod, json.load(f))
-                return fhir_res
-            elif 'ValueSet-' in filename:
-                fhir_res = utils.parse_json(f4vs.supermod, json.load(f))
-                return fhir_res
-            elif 'ConceptMap-' in filename:
-                fhir_res = utils.parse_json(f4cm.supermod, json.load(f))
-                return fhir_res
-            else:
-                sys.exit('Filename does not comply with convention: either "CodeSystem-" or "ValueSet-"')
+        if 'CodeSystem-' in filename:
+            supermod = f4cs.supermod
+        elif 'ValueSet-' in filename:
+            supermod = f4vs.supermod
+        elif 'ConceptMap-' in filename:
+            supermod = f4cm.supermod
+        else:
+            sys.exit('Filename does not comply with convention: either "CodeSystem-" or "ValueSet-"')
+
+        # FHIR JSON is always UTF-8, without an encoding Windows would use cp1252. A byte order mark is accepted.
+        with open(filename, 'r', encoding='utf-8-sig') as f:
+            return utils.parse_json(supermod, json.load(f))
 
     def exporto(input, outfile, output_class, args_lang=None, include_hierarchy_extension_4_valueset=False):
         resource = input.get_resource()

@@ -748,7 +748,7 @@ class ClaML2Sub(supermod.ClaML2, pcam.PropCsvAndMaster):
         # end list of metaelements
 
         classes = []
-        if tmp := self.get_concept():
+        if tmp := self.get_concept_with_code():
             if self.get_resource() == "CodeSystem":
                 concept_dict = self.buildConceptDictWithAttr('code')
 
