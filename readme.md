@@ -78,6 +78,14 @@ MaLaC-CT can not evaluate a filter. If a ValueSet has a filter or includes a who
 
 So filters and expansions are kept between FHIR, propCSV and spreadCT. The only realistic exception is a FHIR ValueSet that lists concepts of a code system and also has a filter for the same code system: these concepts are read from propCSV and spreadCT as part of the expansion. A warning names them when the table is written, and `-rtI` does not rewrite such a ValueSet.
 
+A table filled in by hand can not contain such a ValueSet either. There is no warning, only the information that the concepts are read as the expansion. For SNOMED CT, use one filter with the property `constraint` instead. Its value is an [ECL expression](http://snomed.org/ecl), which can also contain single concepts:
+
+| `system` | `filter` |
+|---|---|
+| `http://snomed.info/sct` | `constraint\|=\|<< 73211009 \|Diabetes mellitus\| OR 38341003 \|Hypertensive disorder\| OR 195967001 \|Asthma\|` |
+
+This is everything below diabetes mellitus, and two single concepts. Do not list the single concepts in additional rows, they would be read as the complete expansion. For other code systems this is only possible, if they have a similar filter.
+
 The other formats do not support filters and whole code systems, they only get the concepts: those of the expansion, if there is one, otherwise only the listed ones. A warning names these formats. `compose.include.valueSet` is not supported.
 
 ## Metadata of FHIR resources

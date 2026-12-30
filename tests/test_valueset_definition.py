@@ -38,6 +38,7 @@ CASES = {
     "excluded whole system": ({"include": [LISTED], "exclude": [WHOLE]}, None),
     "and, or, |": ({"include": [{**FILTER, "filter": [_filter(), _filter("x|y", "=", "status")]}, {**FILTER, "filter": [_filter("2")]}]}, None),
     "same system listed and filtered, second filter": ({"include": [{**WHOLE, "concept": [{"code": "b", "display": "B"}]}, FILTER, OTHER_FILTER]}, None),
+    "single concepts in the filter, see readme": ({"include": [{**WHOLE, "filter": [_filter("<< 73211009 |Diabetes mellitus| OR 38341003 |Hypertensive disorder| OR 195967001 |Asthma|", "=", "constraint")]}]}, None),
     "filter and expansion": ({"include": [FILTER]}, [_contains("x"), _contains("y")]),
     "whole system and expansion": ({"include": [WHOLE]}, [_contains("x")]),
     "concept, filter and expansion": ({"include": [LISTED, FILTER]}, [_contains("a", "small"), _contains("x")]),
