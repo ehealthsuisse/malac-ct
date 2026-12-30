@@ -135,6 +135,17 @@ def parse_boolean(value, element_name):
     import sys
     sys.exit("Invalid boolean value '" + str(value) + "' for " + element_name + ": expected true or false.")
 
+# FHIR decimal, see https://hl7.org/fhir/R4/datatypes.html#decimal
+FHIR_DECIMAL_REGEX = re.compile(r'-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?')
+
+def parse_decimal(value, element_name):
+    """returns the number as text with exactly the given digits, and None for None or an empty string."""
+    text = "" if value is None else str(value).strip()
+    if text and not FHIR_DECIMAL_REGEX.fullmatch(text):
+        import sys
+        sys.exit("Invalid decimal value '" + text + "' for " + element_name + ": expected a number with a decimal point, e.g. 12.50.")
+    return text or None
+
 # FHIR dateTime, see https://hl7.org/fhir/R4/datatypes.html#dateTime
 FHIR_DATETIME_REGEX = re.compile(
     r'([0-9]([0-9]([0-9][1-9]|[1-9]0)|[1-9]00)|[1-9]000)'
@@ -1981,11 +1992,47 @@ def writeXLSX(outfile, csv_meta, csv_list, file_style=FileStyle.propCSV):
 
     workbook.close()
 
+def shown_decimal_places(number_format):
+    """Number of decimal places an Excel number format always shows, e.g. 2 for '0.00' and '#,##0.00 "CHF"'.
+    It is 0 for formats that show another number than the stored one (percent, exponent, fraction, thousands)."""
+    # the format of positive numbers, without texts, escaped characters, spaces, fill characters and [...]
+    visible = re.sub(r'"[^"]*"|[\\_*].|\[[^\]]*\]', '', number_format).split(';')[0]
+    decimals = re.fullmatch(r'[^.]*\.(0+)[^.,]*', visible)
+    return len(decimals[1]) if decimals and not re.search(r'[%/]|[eE][+-]', visible) else 0
+
+def number_as_shown(cell, value):
+    """Return the value read from the cell with the zeros at the end that Excel shows, a number is never rounded."""
+    import decimal
+    if cell.data_type != "n" or cell.value is None:
+        return value
+    number, places = decimal.Decimal(str(cell.value)), shown_decimal_places(cell.number_format)
+    return f"{number:.{places}f}" if places > -number.as_tuple().exponent else value
+
+def read_xlsx(filename, sheet_names=None, **options):
+    """Read sheets as a dictionary of DataFrames like pandas.read_excel, but decimal properties keep the zeros at the end.
+
+    Excel stores the number 12.50 as 12.5, only the number format of the cell contains the zero.
+    """
+    import pandas as pd
+    with pd.ExcelFile(filename, engine="openpyxl") as excel:
+        sheets = excel.parse(sheet_names, header=None, keep_default_na=False, **options)
+        # propCSV: two rows of metadata, an empty row, the header of the concepts. spreadCT has a sheet for the metadata.
+        name, header_row = ("data", 0) if "meta" in sheets else (excel.sheet_names[0], 3)
+        concepts = sheets[name]
+        metadata = sheets.get("meta", concepts[:2])
+        declarations = [str(value).split("|") for value in metadata.to_numpy().flat]
+        decimal_codes = {parts[0] for parts in declarations if len(parts) > 3 and parts[3].lower() == "decimal"}
+        columns = [column for column in concepts if any(concepts.loc[header_row:header_row, column].isin(decimal_codes))]
+        if columns:
+            rows = list(excel.book[name].iter_rows(min_row=header_row + 2, max_row=len(concepts), max_col=concepts.shape[1]))
+            for column in columns:
+                values = concepts.loc[header_row + 1:, column]
+                concepts.loc[header_row + 1:, column] = [number_as_shown(row[column], value) for row, value in zip(rows, values)]
+    return sheets
+
 class PropCsvAsXLSX():
     def parse(inFilename):
-        import pandas as pd
-
-        read_file = pd.read_excel(inFilename, keep_default_na=False, header=None, names=None)
+        read_file = next(iter(read_xlsx(inFilename).values()))
         try:
             read_file.to_csv(inFilename.replace('.1.propcsv.xlsx', '.1.propcsv.csv'), index = None, header=False, sep=';', quoting=1, quotechar='"', encoding='cp1252')
             return PropCsvAndMaster(inFilename.replace('.1.propcsv.xlsx', '.1.propcsv.csv'))
@@ -2005,15 +2052,12 @@ class SpreadCT(PropCsvAndMaster):
 
 class SpreadCTasXLSX():
     def parse(inFilename):
-        import pandas as pd
-
         # Read all spreadsheet values as strings. This preserves codes such as
         # "007" and prevents pandas from converting them to integers or floats.
-        read_meta = pd.read_excel(inFilename, keep_default_na=False, sheet_name="meta", header=None, names=None, dtype=str)
-        read_data = pd.read_excel(inFilename, keep_default_na=False, sheet_name="data", header=None, names=None, dtype=str)
+        sheets = read_xlsx(inFilename, ["meta", "data"], dtype=str)
 
-        read_meta.to_csv(inFilename.replace('.1.spreadct.xlsx', '.meta.1.spreadct.csv'), index = None, header=False, sep=';', quoting=1, quotechar='"', encoding='utf-8')
-        read_data.to_csv(inFilename.replace('.1.spreadct.xlsx', '.data.1.spreadct.csv'), index = None, header=False, sep=';', quoting=1, quotechar='"', encoding='utf-8')
+        sheets["meta"].to_csv(inFilename.replace('.1.spreadct.xlsx', '.meta.1.spreadct.csv'), index = None, header=False, sep=';', quoting=1, quotechar='"', encoding='utf-8')
+        sheets["data"].to_csv(inFilename.replace('.1.spreadct.xlsx', '.data.1.spreadct.csv'), index = None, header=False, sep=';', quoting=1, quotechar='"', encoding='utf-8')
         ret = SpreadCT.parse(inFilename.replace('.1.spreadct.xlsx', '.data.1.spreadct.csv'))
         # management decision: no spreadct csvs
         import os

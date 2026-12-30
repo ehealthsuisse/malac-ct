@@ -132,7 +132,7 @@ def cm_build_target_property_extension(target_property):
     elif property_type == "integer":
         value_extension.set_valueInteger(integerSub(value=int(property_value)))
     elif property_type == "decimal":
-        value_extension.set_valueDecimal(decimalSub(value=float(property_value)))
+        value_extension.set_valueDecimal(decimalSub(value=pcam.parse_decimal(property_value, "decimal property " + str(target_property.code))))
     elif property_type == "dateTime":
         value_extension.set_valueDateTime(dateTimeSub(value=property_value))
     elif property_type == "Coding":
@@ -787,8 +787,7 @@ class ConceptMap(supermod.ConceptMap, pcam.PropCsvAndMaster):
 
         # export the FHIR ConceptMap resource to the outfile
         if json:
-            import json
-            json.dump(conceptmap.exportJson(), outfile, indent=2)
+            f4csvscm.write_json(conceptmap, outfile)
         else:
             conceptmap.export(outfile=outfile, level=0, namespacedef_='xmlns=\"http://hl7.org/fhir\"')
 

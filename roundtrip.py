@@ -27,6 +27,7 @@ from xml.etree import ElementTree
 
 import malac_ct
 import prof
+import prop_csv_and_master as pcam
 
 
 class GitNotFoundError(Exception):
@@ -215,10 +216,8 @@ def _stage(path, target_dir):
         shutil.copyfile(path, target_dir / path.name)
         return {"": path.name}
 
-    import pandas as pd
-    sheets = pd.read_excel(path, sheet_name=None, header=None, dtype=str, keep_default_na=False)
     staged = {}
-    for sheet_name, frame in sheets.items():
+    for sheet_name, frame in pcam.read_xlsx(path, dtype=str).items():
         file_name = path.name + "." + str(sheet_name) + ".csv"
         with open(target_dir / file_name, "w", newline="", encoding="utf-8") as csv_file:
             writer = csv.writer(csv_file, delimiter=";", quoting=csv.QUOTE_ALL, lineterminator="\n")

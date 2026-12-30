@@ -92,6 +92,11 @@ Human readable short texts are cleaned in every input format before they are wri
 
 The normalization is always active and independent of `-ext` or the Shareable profiles. Terminologies without such characters are converted exactly as before. For a new classification the getter of the metadata can be decorated with `@trim_output(collapse=True)`, the getters `get_concept` and `get_group` with `@normalize_concepts_output` and `@normalize_groups_output` (below `@trim_output`), see prop_csv_and_master.py.
 
+## Decimal properties
+The digits of a property of the type `decimal` are kept, `12.50` stays `12.50` in every direction. The value has to be a [FHIR decimal](https://hl7.org/fhir/R4/datatypes.html#decimal), a value like `12,50`, `.5` or `007.50` leads to an error when writing FHIR.
+
+Excel stores the number `12.50` as `12.5` and only shows the zero because of the number format of the cell. Therefore the number of decimal places is taken from the number format (e.g. `0.00` or `#,##0.00`) for number cells in a column that is declared as `decimal` in the metadata. Only zeros are added: the value `12.345` with the format `0.00` stays `12.345`, although Excel shows `12.35`. Cells with the format `General`, percent, exponent or fraction formats are read as they are stored.
+
 ## Round trip check
 After every conversion MaLaC-CT checks what the written formats lose. The input A is written again in its own format (A0). Every written output format B is read again and written in the format of A (A1). Both sides of a comparison are written by the same code, so every difference between A0 and A1 is caused by the format B, and every difference between A and A0 is caused by reading and normalizing the input.
 

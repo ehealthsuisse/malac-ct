@@ -599,8 +599,7 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
 
         # export the FHIR ValueSet resource to the outfile
         if json:
-            import json
-            json.dump(valueset.exportJson(), outfile, indent=2)
+            f4csvscm.write_json(valueset, outfile)
         else:
             valueset.export(outfile=outfile, level=0, namespacedef_='xmlns="http://hl7.org/fhir"')
 

@@ -215,21 +215,23 @@ def exportJsonResultElement(self, json_dict, parent_dict, key, is_list, sub_defs
                 parent_dict[key].append(json_dict)
             else:
                 parent_dict[key] = json_dict
-        if self.__class__.__name__ == "decimal":
+        # the classes for the export are named like the datatype with the suffix Sub, e.g. decimalSub
+        type_name = self.__class__.__name__.removesuffix("Sub")
+        if type_name == "decimal":
             return number_str(value)
-        elif self.__class__.__name__ == "dateTime":
+        elif type_name == "dateTime":
             if isinstance(value, datetime.datetime):
                 return value.isoformat()
             else:
                 return value
-        elif self.__class__.__name__ == "date":
+        elif type_name == "date":
             if isinstance(value, datetime.datetime):
                 return value.date().isoformat()
             elif isinstance(value, datetime.date):
                 return value.isoformat()
             else:
                 return value
-        elif self.__class__.__name__ == "time":
+        elif type_name == "time":
             if isinstance(value, datetime.time):
                 return value.isoformat("seconds")
             else:

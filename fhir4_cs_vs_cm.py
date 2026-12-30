@@ -13,6 +13,8 @@ for mod in [f4cs.supermod, f4vs.supermod, f4cm.supermod]:
     mod.Element.exportJsonResult = utils.exportJsonResultElement
     mod.date.exportJsonAttributes = utils.exportJsonAttributesDateDateTime
     mod.dateTime.exportJsonAttributes = utils.exportJsonAttributesDateDateTime
+# a number that keeps its digits (1.50), the encoder of write_json only knows the class of its own module
+utils.number_str = f4cm.supermod.number_str
 
 ####################################################################################
 #
@@ -914,6 +916,11 @@ class FHIR4CsVsCm:
         elif resource == 'ConceptMap':
             f4cm.ConceptMap.exporto(input, outfile)
 
+def write_json(resource, outfile):
+    """Write a FHIR resource as JSON, a decimal keeps its digits (json.dump alone writes 1.50 as 1.5)."""
+    import json
+    json.dump(resource.exportJson(), outfile, indent=2, cls=f4cm.supermod.GdsJsonEncoder_)
+
 class FHIR4CsVsCmJson():
     """Class serves as entrypoint for properly parsing and writing
     FHIR CodeSystem and ValueSet resources as json.
@@ -935,7 +942,7 @@ class FHIR4CsVsCmJson():
 
         # FHIR JSON is always UTF-8, without an encoding Windows would use cp1252. A byte order mark is accepted.
         with open(filename, 'r', encoding='utf-8-sig') as f:
-            return utils.parse_json(supermod, json.load(f))
+            return utils.parse_json(supermod, json.load(f, parse_float=utils.number_str))
 
     def exporto(input, outfile, output_class, args_lang=None, include_hierarchy_extension_4_valueset=False):
         resource = input.get_resource()
