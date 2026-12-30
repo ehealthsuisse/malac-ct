@@ -420,7 +420,7 @@ class ClaML3Sub(supermod.ClaML3, pcam.PropCsvAndMaster):
         # end list of metaelements
 
         classes = []
-        if tmp := self.get_concept():
+        if tmp := self.get_concept_with_code():
             for oneConcept in tmp:
                 theClass = None
                 theClass = ClassSub()

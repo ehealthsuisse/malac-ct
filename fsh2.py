@@ -164,7 +164,7 @@ class Fsh2(Fsh1):
                         theFilter.value = value
 
     def exportoConcepto(self, outfile, incHierarchyExt4VS):
-        conceptList = self.get_concept()
+        conceptList = self.get_concept_with_code()
         if len(conceptList) > 0:
             tempConcept = None
 

@@ -470,7 +470,7 @@ class Fsh1(pcam.PropCsvAndMaster):
         # ToDo: implement simple Hierarchie for Children with the member extension
 
     def exportoConcepto(self, outfile, incHierarchyExt4VS):
-        conceptList = self.get_concept()
+        conceptList = self.get_concept_with_code()
         if len(conceptList) > 0:
             tempConcept = None
             cntCSConcept = -1

@@ -258,6 +258,8 @@ def main() -> None:
 
     # the written outputs are needed for the round trip check
     written_outputs = {}
+    # the formats that did not get the filters and whole code systems of a ValueSet, see get_concept_with_code
+    outputs_without_definition = []
 
     # do the converting for every class known, or if fixed in output, once and break out the loop
     for oClass in listOClasses:
@@ -287,6 +289,9 @@ def main() -> None:
                     os.remove(output_path)
                 raise
             written_outputs[oClass] = output_path
+            if getattr(input, "definition_left_out", False):
+                outputs_without_definition.append(oClass)
+                input.definition_left_out = False
 
             if args.output != None: # if there is an fixed output, do the loop just once
                 break
@@ -295,6 +300,10 @@ def main() -> None:
             and (endings := [ending for ending in written_outputs if ending not in allExtensionsSupportedClasses]):
         print("WARNING: the following extensions are not supported and were not written to " + ", ".join(endings) + ": "
               + ", ".join(unsupported_extensions), file=sys.stderr)
+
+    if outputs_without_definition:
+        print("WARNING: filters and whole code systems are not supported and were not written to " + ", ".join(outputs_without_definition)
+              + ", only the concepts of the ValueSet.", file=sys.stderr)
 
     # round trip check of the input and optional rewrite of the input, it must never break the conversion
     if not args.roundtripSkip:

@@ -401,12 +401,15 @@ class PropCsvAndMaster():
                                     elif 'designation' == headingList[i]:
                                         tempConcept.designation.append(ConceptDesignation(row[i]))
                                     elif 'filter' == headingList[i]:
-                                        filterElements = row[i].split('|')
+                                        filterElements = row[i].split('|', 2) # the value may contain a |
+                                        if len(filterElements) != 3:
+                                            import sys
+                                            sys.exit("Invalid filter '" + row[i] + "' in row " + str(row_number) + ": expected property|op|value.")
                                         tempFilter = VSConcept.VSConceptFilter()
                                         tempFilter.property = filterElements[0]
                                         tempFilter.op = filterElements[1]
                                         tempFilter.value = filterElements[2]
-                                        tempConcept.filter = tempFilter # this is not a list!
+                                        tempConcept.filter.append(tempFilter)
                                     elif 'abstract' == headingList[i]:
                                         if row[i].strip().lower() in ("true", "yes", "1"):
                                             tempConcept.abstract = True
@@ -492,6 +495,8 @@ class PropCsvAndMaster():
                         for one_concept in self.concept:
                             # setting the hierarchy level
                             one_concept.level = self.retrieve_level_of_VS_concept(one_concept)
+
+                        self.print_derived_expansion()
                     elif self.resource == self.resource.CodeSystem:
                         concept_dict = self.buildConceptDictWithAttr('code')
 
@@ -521,6 +526,9 @@ class PropCsvAndMaster():
         else:
             path_duplicates = {}
             for concept in self.concept:
+                # several filters for the same code system are allowed
+                if not concept.code:
+                    continue
                 path = get_full_path(concept)
                 key = (concept.code, concept.system, path)
                 if key in path_duplicates:
@@ -1263,6 +1271,60 @@ class PropCsvAndMaster():
     def gainVersionFromOid(self, oid):
         return self.resolveTerminologyMapping('oid', oid, 'version')
 
+    def get_concept_with_code(self):
+        """Return the concepts for a format that can not store the filters and whole code systems of a ValueSet, these entries have no code.
+
+        definition_left_out is set, if there are such entries, so that malac_ct.main can name the format in a warning.
+        """
+        concepts = self.get_concept()
+        if self.get_resource() != 'ValueSet':
+            return concepts
+        self.definition_left_out = any(concept.is_definition() for concept in concepts)
+        return [concept for concept in concepts if concept.code]
+
+    def get_compose_and_expansion(self):
+        """Return the concepts of a ValueSet as two lists: the entries of the compose and the concepts of the expansion.
+
+        Only FHIR stores them separately (see fhir4_valueset), for all other formats they are derived from the code systems:
+        A concept comes from the expansion, if its code system also has a filter or is included as a whole. All other concepts are
+        listed in the compose. An expansion has to be complete, so without a concept for every filter and every whole code system
+        there is none and all concepts are listed in the compose.
+        """
+        concepts = self.get_concept()
+        listed = [concept for concept in concepts if concept.code and not concept.exclude]
+        definitions = [concept for concept in concepts if concept.is_definition()]
+        if not definitions:
+            return concepts, listed
+        included_systems = {concept.system for concept in definitions if not concept.exclude}
+        if not included_systems or not included_systems <= {concept.system for concept in listed}:
+            return concepts, []
+        return [concept for concept in concepts if not concept.code or concept.exclude or concept.system not in included_systems], listed
+
+    def print_derived_expansion(self):
+        """Show how the concepts read from propCSV or spreadCT are used, see get_compose_and_expansion."""
+        import sys
+        compose, expansion = self.get_compose_and_expansion()
+        if systems := sorted({concept.system or "a missing system" for concept in set(expansion) - set(compose)}):
+            print(" (the concepts of " + ", ".join(systems) + " are read as the expansion of the filter or whole code system)")
+        if not expansion and any(concept.parent or concept.abstract or concept.inactive for concept in compose):
+            print("WARNING: the ValueSet has a filter or a whole code system without concepts, so it has no complete expansion. "
+                  "Without an expansion, FHIR can not contain the columns parent, abstract and inactive.", file=sys.stderr)
+
+    def warn_not_derivable_concepts(self):
+        """Name the concepts that will be read differently from propCSV or spreadCT."""
+        import sys
+        def names(compose, expansion):
+            compose, expansion = set(compose), set(expansion)
+            return {concept: "|".join(["compose"] * (concept in compose) + ["expansion"] * (concept in expansion)) for concept in compose | expansion}
+        original = names(*self.get_compose_and_expansion())
+        derived = names(*PropCsvAndMaster.get_compose_and_expansion(self))
+        different = [concept.code + " (" + original[concept] + " -> " + derived[concept] + ")"
+                     for concept in self.get_concept() if original.get(concept) != derived.get(concept)]
+        if different:
+            print("WARNING: propCSV and spreadCT can not store, if a concept belongs to the compose or to the expansion of a ValueSet with a filter "
+                  "or a whole code system. These concepts will be read differently: " + ", ".join(different[:10])
+                  + (" and " + str(len(different) - 10) + " more" if len(different) > 10 else ""), file=sys.stderr)
+
     def buildConceptDictWithAttr(self, *stringAttrAsKeys):
         tmpDict = {}
         for oneCon in self.get_concept():
@@ -1415,7 +1477,8 @@ class PropCsvAndMaster():
         # check if there are multiple concepts with the same code and system, so that parentingByConceptOrder is used
         # OR is the conceptOrder explicitly in use
         if self.get_resource() == 'ValueSet':
-            if len(conceptList) > len(self.buildConceptDictWithAttr('code', 'system')) or next((concept for concept in conceptList if concept.has_extension(ext.ConceptOrder.extension_canonical)), False):
+            self.warn_not_derivable_concepts()
+            if len([concept for concept in conceptList if concept.code]) > len(self.buildConceptDictWithAttr('code', 'system')) or next((concept for concept in conceptList if concept.has_extension(ext.ConceptOrder.extension_canonical)), False):
                 self.parenting_by = ParentingBy.conceptOrder
             else:
                 self.parenting_by = ParentingBy.parentAndSystem
@@ -2233,6 +2296,10 @@ class VSConcept():
         self.abstract = False
         self.inactive = False
         self.extension = []
+
+    def is_definition(self):
+        """True for an include or exclude without listed concepts: a filter or a whole code system."""
+        return not self.code and bool(self.system or self.filter)
 
     # created only for sorting, shouldn't be used for anything else
     @trim_output

@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - #24 The CLI argument `-ext` now only accepts the canonicals of the known extensions. Every other value, including the canonicals of profiles (use `-prof` for them), leads to an error instead of being ignored.
 - #31 If `-rtI` rewrites a FHIR input that contains elements MaLaC-CT does not support (e.g. `text`, `contained`, `meta.source`, nested concepts of a CodeSystem or an extension of the resource), a warning names the elements that were removed.
 - #22 `count` is only written for CodeSystems in `.1.propcsv.csv`, `.1.propcsv.xlsx` and `.1.spreadct.xlsx`, a ValueSet no longer gets this meta value, because a ValueSet read from FHIR does not have it either.
+- #34 If a ValueSet has a filter or a whole code system and also an expansion, both are kept when converting between FHIR, propCSV and spreadCT. The other formats still only get the concepts, a warning names these formats. In propCSV and spreadCT the code system shows where a concept belongs to, see the readme. A warning names concepts for which this is not possible.
 - #22 The conversion timestamp (`-convTs`, default is the current time) is always set, it is also used as `ValueSet.expansion.timestamp`. Before, it was only set with `-appndProcTermTo`, so writing a ValueSet with a hierarchy to FHIR failed without it.
 
 ### Fixed
@@ -33,6 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - #31 FHIR JSON and the CSV of `-appndProcTermTo` are always read as UTF-8. On Windows umlauts and accents were corrupted without a message.
 - #31 Writing a ValueSet no longer needs `-appndProcTermTo`, if the version of a code system is missing. Only formats that need an OID or a canonical that is not part of the input end with an error, which names the missing value.
 - #31 A failed export no longer leaves an empty or incomplete output file.
+- #34 `compose.include` and `compose.exclude` with a `filter` or a whole code system were lost when writing FHIR, so `-rtI` could delete the whole `compose` of the input. The expansion no longer gets an entry without a code for them.
+- #34 `.1.fsh`, `.2.fsh`, `.2.claml.xml`, `.3.claml.xml`, `.1.outdatedcsv.csv`, `.2.outdatedcsv.csv`, `.1.svsextelga.xml` and `.2.svsextelga.xml` got a concept without a code (e.g. `#None` in FSH) for every filter and every whole code system, if the ValueSet has no expansion.
+- #34 propCSV and spreadCT: several `filter` columns of a ValueSet are read (only the last one was), a filter value may contain a `|`, and several filters for the same code system no longer end with a duplicate error.
 - #22 `false` was turned into `true` when writing FHIR: CodeSystem `compositional`, `versionNeeded`, boolean concept properties (e.g. `active`) and ValueSet `immutable`. In the propCSV formats `false` in the columns `abstract`, `inactive` and `exclude` of a ValueSet was read as `true`.
 - #22 ConceptMap: `identifier` (cardinality 0..1 in FHIR R4) made writing and reading FHIR fail, the first identifier is written now.
 - #22 ConceptMap: properties that are only used in targets are now declared in the meta of `.1.propcsv.csv`, `.1.propcsv.xlsx` and `.1.spreadct.xlsx`, so that their type is kept (e.g. `integer` was read as `string`).

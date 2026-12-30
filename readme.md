@@ -59,6 +59,27 @@ Only FHIR R4 is written. Elements that exist only in R5 are written with the cro
 
 The package has to be available when validating the result. Converting FHIR to spreadCT is possible for every ConceptMap that only uses the elements above, a group with an `unmapped.relationship` leads to an error.
 
+## ValueSets with filters and expansions
+In propCSV and spreadCT every row is an entry of the ValueSet:
+
+| Row | FHIR |
+|---|---|
+| `system` and `filter` (`property\|op\|value`, one column per filter), no `code` | `compose.include` with a `filter`. Filters in the same row are combined with "and", several rows with "or". |
+| `system`, neither `code` nor `filter` | `compose.include` of the whole code system |
+| `code` | a concept |
+
+With `exclude` = `true` a row is written to `compose.exclude`.
+
+MaLaC-CT can not evaluate a filter. If a ValueSet has a filter or includes a whole code system, the code system of a concept shows where it belongs to:
+
+- The code system also has a filter or is included as a whole: the concept is part of the expansion.
+- Any other code system: the concept is listed in the definition.
+- FHIR only gets an `expansion`, if there are concepts for every filter and every whole code system. Otherwise the expansion would not be complete, so all concepts are listed in the definition.
+
+So filters and expansions are kept between FHIR, propCSV and spreadCT. The only realistic exception is a FHIR ValueSet that lists concepts of a code system and also has a filter for the same code system: these concepts are read from propCSV and spreadCT as part of the expansion. A warning names them when the table is written, and `-rtI` does not rewrite such a ValueSet.
+
+The other formats do not support filters and whole code systems, they only get the concepts: those of the expansion, if there is one, otherwise only the listed ones. A warning names these formats. `compose.include.valueSet` is not supported.
+
 ## Profiles
 MaLaC-CT can check and complete a terminology according to a FHIR profile. Supported are `ShareableCodeSystem`, `ShareableValueSet` and `ShareableConceptMap`. The compliance is never active by default, without activation a terminology is converted unchanged.
 
