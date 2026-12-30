@@ -222,8 +222,8 @@ class PropCsvAndMaster():
                     if file_style is FileStyle.propCSV:
                         # iterating over first two rows and append values to empty list
                         metaList = [file.__next__()]+[file.__next__()]
-                        # iterating over a empty row
-                        file.__next__()
+                        # iterating over a empty row, it may be missing if there are no concepts
+                        next(file, None)
                     elif file_style is FileStyle.spreadCT:
                         metaList = []
                         for metaLine in file:
@@ -338,7 +338,7 @@ class PropCsvAndMaster():
                         file = csv.reader(csvfile, quotechar='"', delimiter=';')
 
                     # iterating over the next row with headings for concepts
-                    headingList = file.__next__()
+                    headingList = next(file, [])
 
                     #initializing the body/content
                     self.cm_current_group = None
@@ -381,11 +381,8 @@ class PropCsvAndMaster():
                                                 foundOneExt = True
                                                 break
                                         if not foundOneExt:
-                                            prop_type = "string" # default type if none found in meta
-                                            for one_meta in metaList[1]:
-                                                if (tmp := one_meta.split("|"))[0] == headingList[i]:
-                                                    prop_type = tmp[3]
-                                                    break
+                                            # default type if none found in meta
+                                            prop_type = next((one.type.name for one in self.property if one.code == headingList[i]), "string")
                                             tempConcept.property.append(CSConcept.ConceptProperty(headingList[i]+"|"+row[i]+"|"+prop_type))
                                 elif self.resource == self.resource.ValueSet:
                                     if 'system' == headingList[i]: tempConcept.system = row[i]
@@ -2239,13 +2236,11 @@ class CSConcept():
                 self.value = None
                 self.type = PropertyCodeType
             else:
-                propertyElements = str.split('|')
-                self.code = propertyElements[0]
-                self.type = PropertyCodeType[propertyElements[2].lower()]
-                if self.type == PropertyCodeType.coding:
-                    self.value = Coding(propertyElements[1])
-                else:
-                    self.value = propertyElements[1]
+                # the value may contain a |
+                self.code, value_and_type = str.split('|', 1)
+                value, type_name = value_and_type.rsplit('|', 1)
+                self.type = PropertyCodeType[type_name.lower()]
+                self.value = Coding(value) if self.type == PropertyCodeType.coding else value
 
         # only used for sort
         @trim_output

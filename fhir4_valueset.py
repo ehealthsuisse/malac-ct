@@ -294,8 +294,8 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
 
         # Once the concepts of the underlying ValueSet have been parsed, the result
         # will be accessible in self.concept (improve performance).
-        if hasattr(self,"concept") and (tmp := self.concept):
-            return tmp
+        if hasattr(self, "concept"):
+            return self.concept
         else:
             self.concept = []
             # see get_compose_and_expansion
@@ -321,6 +321,9 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
             # possible hierarchies
             if tmp := super().get_expansion():
                 if tmp := tmp.get_contains():
+                    if not self.concept:
+                        print(" (this valueset has no compose, the concepts of the expansion will be written to the compose)")
+
                     # create a new list that sorts the concepts exactly like the expand does
                     the_from_expand_sorted_list = []
                     # recrusivly parse the information in the contains
