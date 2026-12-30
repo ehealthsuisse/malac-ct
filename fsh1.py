@@ -1,10 +1,8 @@
 from pickletools import string4
-from malac_ct import extensions_dict
+from malac_ct import extensions_dict, get_extension_urls
 import prop_csv_and_master as pcam
 import re
 import copy
-import ext
-import ext_aut
 
 tempindex = None
 
@@ -534,7 +532,7 @@ class Fsh1(pcam.PropCsvAndMaster):
                             i += 1
 
                     # export extension
-                    exporto_extension(outfile, '* concept[%s].' % (cntCSConcept), oneConcept, 0, ext.ReplacedBy.extension_canonical)
+                    exporto_extension(outfile, '* concept[%s].' % (cntCSConcept), oneConcept, 0, *get_extension_urls(oneConcept, 'CodeSystem.concept'))
                 # for ValueSets
                 elif self.get_resource() == 'ValueSet': # e.g. ->* compose.include.concept[5].designation[4].language
                     if tempConcept == None or tempConcept.system != oneConcept.system or tempConcept.exclude != oneConcept.exclude:
@@ -546,7 +544,7 @@ class Fsh1(pcam.PropCsvAndMaster):
                         else:
                             incOrExclude = "include"
                         # add the extension to the include/exclude
-                        exporto_extension(outfile, '* compose.%s[%s].' % (incOrExclude, cntIncAndExclude), oneConcept, 0, ext_aut.SystemOid.extension_canonical)
+                        exporto_extension(outfile, '* compose.%s[%s].' % (incOrExclude, cntIncAndExclude), oneConcept, 0, *get_extension_urls(oneConcept, 'ValueSet.compose.include'))
                         outfile.write('* compose.%s[%s].system = "%s"\n' % (incOrExclude, cntIncAndExclude, oneConcept.system))
                         # write the system version if existent
                         if hasattr(oneConcept, 'version') and oneConcept.version:
@@ -585,7 +583,7 @@ class Fsh1(pcam.PropCsvAndMaster):
                         if hasattr(oneConcept.filter, 'property'): outfile.write('* compose.%s[%s].filter[%s].property = #%s \n' % (incOrExclude, cntIncAndExclude, cntVSConcept, oneConcept.filter.property))
                         if hasattr(oneConcept.filter, 'op'): outfile.write('* compose.%s[%s].filter[%s].op = #%s \n' % (incOrExclude, cntIncAndExclude, cntVSConcept, oneConcept.filter.op))
                         if hasattr(oneConcept.filter, 'value'): outfile.write('* compose.%s[%s].filter[%s].value = "%s" \n' % (incOrExclude, cntIncAndExclude, cntVSConcept, oneConcept.filter.value))
-                    exporto_extension(outfile, '* compose.%s[%s].concept[%s].' % (incOrExclude, cntIncAndExclude, cntVSConcept), oneConcept, 0, ext.ConceptOrder.extension_canonical)
+                    exporto_extension(outfile, '* compose.%s[%s].concept[%s].' % (incOrExclude, cntIncAndExclude, cntVSConcept), oneConcept, 0, *get_extension_urls(oneConcept, 'ValueSet.compose.include.concept'))
 
             # look if a member definition in the valueset is used (* compose.include.extension.extension.url & valueCode) and the args param is set
             if vsMemberAnywhere and self.get_resource() == 'ValueSet' and incHierarchyExt4VS:
@@ -718,7 +716,7 @@ def writeSelfAndRecrCallMembers(self, oneConcept, outfile, containCnt):
                 outfile.write('* expansion%s.designation[%s].use = %s \n' % (strContainsAsLevels(oneConcept.level,containCnt), dCnt, tmpCoding))
             if hasattr(oneProperty, 'value') and oneProperty.value: outfile.write('* expansion%s.designation[%s].value = "%s" \n' % (strContainsAsLevels(oneConcept.level,containCnt), dCnt, oneProperty.value.replace('"','\\"')))
             dCnt += 1
-    exporto_extension(outfile, '* expansion%s.' % (strContainsAsLevels(oneConcept.level,containCnt)), oneConcept, 0, ext_aut.SystemOid.extension_canonical, ext.ConceptOrder.extension_canonical)
+    exporto_extension(outfile, '* expansion%s.' % (strContainsAsLevels(oneConcept.level,containCnt)), oneConcept, 0, *get_extension_urls(oneConcept, 'ValueSet.expansion.contains'))
     if hasattr(oneConcept,"member") and oneConcept.member != []:
         containCnt+=[-1]
         for oneMember in oneConcept.member:

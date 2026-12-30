@@ -215,21 +215,23 @@ def exportJsonResultElement(self, json_dict, parent_dict, key, is_list, sub_defs
                 parent_dict[key].append(json_dict)
             else:
                 parent_dict[key] = json_dict
-        if self.__class__.__name__ == "decimal":
+        # the classes for the export are named like the datatype with the suffix Sub, e.g. decimalSub
+        type_name = self.__class__.__name__.removesuffix("Sub")
+        if type_name == "decimal":
             return number_str(value)
-        elif self.__class__.__name__ == "dateTime":
+        elif type_name == "dateTime":
             if isinstance(value, datetime.datetime):
                 return value.isoformat()
             else:
                 return value
-        elif self.__class__.__name__ == "date":
+        elif type_name == "date":
             if isinstance(value, datetime.datetime):
                 return value.date().isoformat()
             elif isinstance(value, datetime.date):
                 return value.isoformat()
             else:
                 return value
-        elif self.__class__.__name__ == "time":
+        elif type_name == "time":
             if isinstance(value, datetime.time):
                 return value.isoformat("seconds")
             else:
@@ -280,6 +282,9 @@ def parse_json(module, dct, class_name=None):
         if elem != "resourceType":
             elem_esc = elem[1:] if elem.startswith("_") else elem
             elem_esc = elem + "_" if elem_esc in escaped_elements else elem_esc
+            # elements the generated classes do not support (e.g. text, contained) are skipped, the round trip check names them
+            if elem_esc not in ann:
+                continue
             if isinstance(val, list):
                 type_str = typing.get_args(ann[elem_esc])[0].__forward_arg__
                 if elem.startswith("_"):

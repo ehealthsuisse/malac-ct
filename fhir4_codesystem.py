@@ -25,7 +25,6 @@ from lxml import etree as etree_
 import fhir4_codesystem_super as supermod
 import prop_csv_and_master as pcam
 import fhir4_cs_vs_cm as f4csvscm
-from ext import ReplacedBy
 
 def parsexml_(infile, parser=None, **kwargs):
     if parser is None:
@@ -509,8 +508,7 @@ class CodeSystem(supermod.CodeSystem, pcam.PropCsvAndMaster):
 
         # export the FHIR CodeSystem resource to the outfile
         if json:
-            import json
-            json.dump(codesystem.exportJson(), outfile, indent=2)
+            f4csvscm.write_json(codesystem, outfile)
         else:
             codesystem.export(outfile=outfile, level=0, namespacedef_='xmlns="http://hl7.org/fhir"')
 
@@ -524,8 +522,7 @@ class CodeSystem(supermod.CodeSystem, pcam.PropCsvAndMaster):
         for one_concept in concept_list:
             the_concept = CodeSystem_ConceptSub()
 
-            # add replaceBy extension
-            f4csvscm.exporto_extension(globals(), the_concept, one_concept, ReplacedBy.extension_canonical)
+            f4csvscm.exporto_extensions(globals(), the_concept, one_concept, 'CodeSystem.concept')
 
             if tmp := one_concept.code:
                 the_concept.set_code(codeSub(value=tmp))
@@ -559,9 +556,10 @@ class CodeSystem(supermod.CodeSystem, pcam.PropCsvAndMaster):
                                     display=stringSub(value=value.display)  if value.display else None,
                                     userSelected=booleanSub(value=value.userSelected) if value.userSelected else None))
                         else:
-                            # the text true or false has to become a real boolean, otherwise every not empty text is read as true
-                            if value_type == pcam.PropertyCodeType.boolean:
-                                value = pcam.parse_boolean(value, "boolean property " + str(one_property.code))
+                            # a boolean and a decimal are not written as text in JSON, so the value has to be valid
+                            if value_type.value in ("boolean", "decimal"):
+                                parse_value = pcam.parse_boolean if value_type.value == "boolean" else pcam.parse_decimal
+                                value = parse_value(value, f"{value_type.value} property {one_property.code} of concept {one_concept.code}")
 
                             # determine class name (e.g. string -> stringSub)
                             value_type_class_name = value_type.value + 'Sub'

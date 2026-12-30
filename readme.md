@@ -92,6 +92,11 @@ Human readable short texts are cleaned in every input format before they are wri
 
 The normalization is always active and independent of `-ext` or the Shareable profiles. Terminologies without such characters are converted exactly as before. For a new classification the getter of the metadata can be decorated with `@trim_output(collapse=True)`, the getters `get_concept` and `get_group` with `@normalize_concepts_output` and `@normalize_groups_output` (below `@trim_output`), see prop_csv_and_master.py.
 
+## Decimal properties
+The digits of a property of the type `decimal` are kept, `12.50` stays `12.50` in every direction. The value has to be a [FHIR decimal](https://hl7.org/fhir/R4/datatypes.html#decimal), a value like `12,50`, `.5` or `007.50` leads to an error when writing FHIR.
+
+Excel stores the number `12.50` as `12.5` and only shows the zero because of the number format of the cell. Therefore the number of decimal places is taken from the number format (e.g. `0.00` or `#,##0.00`) for number cells in a column that is declared as `decimal` in the metadata. Only zeros are added: the value `12.345` with the format `0.00` stays `12.345`, although Excel shows `12.35`. Cells with the format `General`, percent, exponent or fraction formats are read as they are stored.
+
 ## Round trip check
 After every conversion MaLaC-CT checks what the written formats lose. The input A is written again in its own format (A0). Every written output format B is read again and written in the format of A (A1). Both sides of a comparison are written by the same code, so every difference between A0 and A1 is caused by the format B, and every difference between A and A0 is caused by reading and normalizing the input.
 
@@ -107,7 +112,9 @@ The artefacts are written to the directory `<name>.roundtrip` next to the output
 
 The console shows `Round trip check: no differences` or one line per format with the number of added and removed lines or the error of the step (`export B`, `re-import B` or `export A1`). With `-rtPrint` the content of the diffs is printed as well. The differences are created with `git diff --no-index`, so `git` has to be on the PATH, otherwise the comparison is skipped. XLSX files are compared sheet by sheet as CSV. A failing check never stops the conversion, it only prints a warning. The check is slow for large terminologies, `-rtSkip` turns it off.
 
-With `-rtI` the input is overwritten with A0 (e.g. trimmed and sorted), but only if the round trip over `.4.fhir.json` (for FHIR inputs over `.1.propcsv.csv`) shows no difference, so that the rewrite loses nothing. The console tells why an input was not rewritten, and with `-rtPrint` the changes made to the input are printed. Elements that the parser of the input format does not support (e.g. `text`, `contained` and `extension` of a FHIR resource) are not part of A0 and the comparison does not show them, so `-rtI` removes them from the input, see #29.
+With `-rtI` the input is overwritten with A0 (e.g. trimmed and sorted), but only if the round trip over `.4.fhir.json` (for FHIR inputs over `.1.propcsv.csv`) shows no difference, so that the rewrite loses nothing. The console tells why an input was not rewritten, and with `-rtPrint` the changes made to the input are printed. Elements that the parser of the input format does not support (e.g. `text`, `contained`, `extension` and `meta.source` of a FHIR resource) are not part of A0, so the comparison of A0 and A1 does not show them. For FHIR inputs the input is compared with A0 as well, and a warning names every element that gets lost. `-rtI` still rewrites the input without these elements and names them again, see #29. With `-rtSkip` there is no such warning.
+
+FHIR JSON files and the CSV of `-appndProcTermTo` have to be encoded in UTF-8.
 
 Formats that need the OIDs of the used code systems, e.g. the outdated CSV, can only be checked for a ValueSet if the processed terminologies are given with `-appndProcTermTo`, otherwise the check of these formats reports an error. The check can also be started on its own with `python roundtrip.py -i INPUT -d DIRECTORY`.
 
@@ -115,5 +122,8 @@ Formats that need the OIDs of the used code systems, e.g. the outdated CSV, can 
 `python -m pytest tests` runs the tests, `pytest` and `git` have to be installed. Every `tests/*.1.propcsv.csv` is a fixture, there is a minimal and a maximal one for CodeSystem, ValueSet and ConceptMap. The expected result of the round trip of every fixture is stored in `tests/expected/<fixture>/`: `normalize.diff`, a `<ending>.diff` per format with differences and an `errors.json` with the formats that are known to fail (step and type of the error). The ValueSet fixtures use `tests/terminologies.csv` for the OIDs. If the behavior changes on purpose, run the tests with the environment variable `ROUNDTRIP_UPDATE_EXPECTED=1`, which rewrites `tests/expected`, and review the result with `git diff tests/expected`. Errors of the Python code itself (e.g. an `IndentationError`) are never stored as expected.
 ## How to expand
 The easy expandability is given by descending from the prop_csv_and_master.py . All the getter, the parse and the exporto function should be implemented, to convert your new classification. Don't forget to add the new classification to the malac_ct.py argument handling!
+
+A new extension of a concept needs a class in one of the files `ext*.py` (`ext_aut.py` for Austria) and an entry with its URL in `extensions_dict` of malac_ct.py. The class states in `context` to which elements the extension belongs, e.g. `ValueSet.compose.include.concept`. FHIR and FSH write it there, and the module is only loaded, if the extension is used. Unknown extensions are only kept in propCSV, spreadCT and ClaML 2, for all other formats a warning names them.
+
 ## Class Diagramm
 ![Class Diagramm](class_diagram.png "Class_Diagram")
