@@ -14,6 +14,7 @@ The diffs are created with 'git diff --no-index'. XLSX files are compared as one
 """
 import argparse
 import csv
+import json
 import shutil
 import subprocess
 import sys
@@ -22,9 +23,11 @@ import traceback
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
+from xml.etree import ElementTree
 
 import malac_ct
 import prof
+import prop_csv_and_master as pcam
 
 
 class GitNotFoundError(Exception):
@@ -61,6 +64,7 @@ class RoundTripResult:
     a0_file: Optional[Path] = None
     a0_error: Optional[str] = None
     normalize_diff: Optional[DiffResult] = None
+    lost_elements: List[str] = field(default_factory=list)
     checks: List[OutputCheck] = field(default_factory=list)
     git_missing: bool = False
 
@@ -85,6 +89,152 @@ def _describe_error(error, step=None):
     if step:
         message = step + ": " + message
     return message
+
+
+def _read_json_nodes(name, content):
+    """Return the nodes of a FHIR JSON element, see _read_fhir."""
+    if isinstance(content, list):
+        return [node for one in content for node in _read_json_nodes(name, one)]
+    if content is None:
+        return []
+    if name.startswith("_"):
+        # the extensions of a primitive element
+        return [node for child_name, child in content.items() for node in _read_json_nodes(name[1:] + "." + child_name, child)]
+    if isinstance(content, dict):
+        return [(name, None, [node for child_name, child in content.items() for node in _read_json_nodes(child_name, child)])]
+    return [(name, " ".join(str(content).split()), [])]
+
+
+def _read_xml_nodes(element):
+    """Return the nodes of a FHIR XML element, see _read_fhir."""
+    name = element.tag.rpartition("}")[2]
+    children = [(attribute, value, []) for attribute, value in element.attrib.items() if attribute != "value"]
+    children += [node for child in element for node in _read_xml_nodes(child)]
+    if "value" not in element.attrib:
+        return [(name, None, children)]
+    # the extensions of a primitive element
+    return [(name, " ".join(element.attrib["value"].split()), [])] + [(name + "." + child_name, *rest) for child_name, *rest in children]
+
+
+def _read_fhir(path):
+    """Return a FHIR JSON or XML file as nodes (name, value, children), a node has either a value or children."""
+    if str(path).endswith(".json"):
+        content = json.loads(Path(path).read_text(encoding="utf-8-sig"))
+        return _read_json_nodes(content.pop("resourceType"), content)[0]
+    return _read_xml_nodes(ElementTree.parse(path).getroot())[0]
+
+
+def _get_child_path(path, node):
+    """Return the path of a child node, e.g. ValueSet.compose.include.concept.extension (url)."""
+    name, _, children = node
+    # the concepts of a hierarchy (concept.concept, contains.contains) all get the same path
+    if name in ("concept", "contains") and path.endswith("." + name):
+        return path
+    path += "." + name
+    if name.rpartition(".")[2] in ("extension", "modifierExtension"):
+        path += " (" + str(next((value for child_name, value, _ in children if child_name == "url"), None)) + ")"
+    return path
+
+
+def _collect_values(node, path, values):
+    """Add all values below the node to the dictionary values, the key is the path. A node with children has the value None."""
+    _, value, children = node
+    values.setdefault(path, []).append(value)
+    for child in children:
+        _collect_values(child, _get_child_path(path, child), values)
+    return values
+
+
+def get_lost_elements(input_path, a0_file):
+    """Return the names of all elements of a FHIR file that are not part of A0, e.g. ValueSet.text or CodeSystem.concept (code).
+
+    An element is lost, if A0 has fewer values with its path and does not contain its value. So a changed value (e.g. a timestamp),
+    concepts of merged includes and removed duplicates are not lost.
+    """
+    resource = _read_fhir(input_path)
+    input_values = _collect_values(resource, resource[0], {})
+    a0_values = _collect_values(_read_fhir(a0_file), resource[0], {})
+    if all(len(values) <= len(a0_values.get(path, [])) for path, values in input_values.items()):
+        return []
+    a0_value_sets = {path: set(values) for path, values in a0_values.items()}
+    lost = {}
+
+    def find_lost(node, path):
+        """Return True, if everything below the node is lost, and the names (path, value) of the lost elements."""
+        _, value, children = node
+        if not children:
+            is_lost = len(a0_values.get(path, [])) < len(input_values[path]) and value not in a0_value_sets.get(path, ())
+            return is_lost, [(path, value if path in a0_values else None)] if is_lost else []
+
+        lost_children, names, names_of_hierarchy = [], [], []
+        for child in children:
+            child_path = _get_child_path(path, child)
+            # an entry of an expansion without these elements means the same
+            if child_path in ("ValueSet.expansion.contains.abstract", "ValueSet.expansion.contains.inactive") and child[1].lower() == "false":
+                continue
+            child_lost, child_names = find_lost(child, child_path)
+            if child_path == path:
+                names_of_hierarchy += child_names
+            else:
+                lost_children.append(child_lost)
+                names += child_names
+        all_lost = bool(lost_children) and all(lost_children)
+        if all_lost:
+            # name the element itself instead of everything it contains, if this is unambiguous
+            values = {child_name: child_value for child_name, child_value, _ in children}
+            if path not in a0_values:
+                names = [(path, None)]
+            elif identifier := values.get("code") or values.get("value"):
+                names = [(path, identifier)]
+        return all_lost, names + names_of_hierarchy
+
+    for path, value in find_lost(resource, resource[0])[1]:
+        lost.setdefault(path, []).extend([value] if value else [])
+    return _name_lost(lost)
+
+
+def _name_lost(lost):
+    """Return the names of a dictionary with the kind of the element as key and its lost values, e.g. CodeSystem.concept (a, b)."""
+    return [name + (" (" + ", ".join(values[:10]) + (" and " + str(len(values) - 10) + " more" if len(values) > 10 else "") + ")" if values else "")
+            for name, values in lost.items()]
+
+
+def _read_table(path):
+    """Return the metadata (name, value), the rows without the header and the names of all other sheets of a propCSV or spreadCT."""
+    sheets = {}
+    with tempfile.TemporaryDirectory() as directory:
+        for sheet_name, file_name in _stage(Path(path), Path(directory)).items():
+            csv_path = Path(directory) / file_name
+            with open(csv_path, newline="", encoding=pcam.detect_encoding(csv_path)) as csv_file:
+                sheets[sheet_name] = [[" ".join(cell.split()) for cell in row] for row in csv.reader(csv_file, delimiter=";")]
+    if ".spreadct." in Path(path).name:
+        return [row[:2] for row in sheets.pop("meta")], sheets.pop("data")[1:], list(sheets)
+    names, values, *rows = sheets.pop(next(iter(sheets)))
+    # the header is below the row that separates it from the metadata
+    return list(zip(names, values)), rows[:1] + rows[2:], list(sheets)
+
+
+def get_lost_table_content(input_path, a0_file):
+    """Return the metadata, rows and sheets of a propCSV or spreadCT that are not part of A0, e.g. unknown metadata or a row without a code."""
+    metadata, rows, sheets = _read_table(input_path)
+    a0_metadata, a0_rows, _ = _read_table(a0_file)
+    a0_names = [name for name, _ in a0_metadata]
+    a0_cells = {cell for row in a0_rows for cell in row if cell}
+
+    lost_names = []
+    # the count of a ValueSet is not written, because it only repeats the number of rows
+    names = [name for name, value in metadata if value and name != "count"]
+    for name in sorted(names, key=lambda name: name not in a0_names):
+        # every name of A0 is used once, some metadata may be numbered in the input, e.g. contact1
+        if a0_name := name if name in a0_names else next((a0_name for a0_name in a0_names if a0_name and name.startswith(a0_name)), None):
+            a0_names.remove(a0_name)
+        else:
+            lost_names.append(name)
+
+    lost = {"metadata": lost_names,
+            "row without a code": [" | ".join(filter(None, row)) for row in rows if any(row) and a0_cells.isdisjoint(row)],
+            "sheet": sheets}
+    return _name_lost({name: values for name, values in lost.items() if values})
 
 
 def _count_changes(patch):
@@ -205,9 +355,9 @@ def prepare_input(input_path, fhir_ig_url=None, extensions=None, cli_prof=None, 
     if processed_terminologies is not None:
         prepared.processedTerminologies = processed_terminologies
 
-    # like malac_ct.main: the timestamp of the conversion is also the expansion timestamp of a ValueSet
+    # like malac_ct.main: without an expansion in the input, the timestamp of the conversion is the expansion timestamp of a ValueSet
     if not getattr(prepared, "metadata_change_timestamp", None):
-        prepared.metadata_change_timestamp = malac_ct.default_conversion_timestamp()
+        prepared.metadata_change_timestamp = prepared.get_expansion_timestamp() or malac_ct.default_conversion_timestamp()
 
     if 'CodeSystem-' in prepared.filename:
         prepared.sortConceptsExpandStyle()
@@ -289,6 +439,10 @@ def run_roundtrip(prepared_input, input_path, work_dir, argument_language=None, 
         result.a0_error = _describe_error(error, "export A0")
         return result
     result.a0_file = a0_file
+    if input_ending in FHIR_ENDINGS:
+        result.lost_elements = get_lost_elements(input_path, a0_file)
+    elif input_ending.endswith((".csv", ".xlsx")) and "outdated" not in input_ending:
+        result.lost_elements = get_lost_table_content(input_path, a0_file)
     result.normalize_diff = diff_or_none(input_path, a0_file, work_dir / (name + ".normalize.diff"), "A", "A0")
 
     # B and A1 for every output format
@@ -362,6 +516,8 @@ def _rewrite_input(result, input_path, gate, print_diff=False):
     shutil.copyfile(result.a0_file, input_path)
     message = ("Input " + str(input_path) + " rewritten: " + str(result.normalize_diff.added) + " lines added, "
                + str(result.normalize_diff.removed) + " lines removed, see " + str(result.normalize_diff.diff_file))
+    if result.lost_elements:
+        message += "\nWARNING: the following elements are not supported and were removed from the input: " + ", ".join(result.lost_elements)
     if not print_diff:
         return message
     # the changes made to the input are shown on the console on request
@@ -436,6 +592,8 @@ def format_report(result, print_diff=False):
         return str(diff.added) + " lines added, " + str(diff.removed) + " lines removed, see " + str(diff.diff_file)
 
     lines.append("  A vs. A0 " + describe(result.normalize_diff))
+    if result.lost_elements:
+        lines.append("  WARNING: the following elements of the input are not supported and get lost: " + ", ".join(result.lost_elements))
     for check in result.checks:
         if check.error:
             lines.append("  " + check.ending + ": ERROR " + check.error)
@@ -462,4 +620,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    sys.stdout.reconfigure(errors="backslashreplace") # see malac_ct.py
     sys.exit(main())

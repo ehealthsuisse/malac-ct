@@ -508,7 +508,7 @@ class SVSextELGA1Sub(supermod.SVSextELGA2, pcam.PropCsvAndMaster):
         concepts = []
         orderNumber = 0
         tmpDict = self.buildConceptDictWithAttr("code")
-        for oneConcept in self.get_concept():
+        for oneConcept in self.get_concept_with_code():
             # code can directly be appended, see concepts.append
 
             # creating codeSystem

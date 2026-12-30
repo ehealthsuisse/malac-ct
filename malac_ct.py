@@ -1,5 +1,6 @@
 import argparse
 from datetime import datetime
+import os
 import sys
 import time
 import prof
@@ -30,12 +31,53 @@ listIClasses = listOClasses | {
 # file endings that are supported for ConceptMaps, all other formats only support CodeSystems and ValueSets
 conceptMapSupportedClasses = [".1.propcsv.csv", ".1.propcsv.xlsx", ".1.spreadct.xlsx", ".4.fhir.xml", ".4.fhir.json"]
 
-# dictionary of extensions that may be activated by using the "-ext" parameter and specifying the corresponding canonical URL
+# dictionary of the known extensions, they are always kept, if they are part of the input. "-ext" only adds a missing SystemOid
+# the class contains everything else, e.g. the elements the extension belongs to (context), its name is also the name in tables
 extensions_dict = {
     "http://hl7.at/fhir/HL7ATCoreProfiles/4.0.1/StructureDefinition/at-core-ext-valueset-systemoid":["ext_aut", "SystemOid"],
     "http://hl7.org/fhir/StructureDefinition/codesystem-replacedby":["ext","ReplacedBy"], #TODO specific FHIR version?
-    "http://hl7.org/fhir/StructureDefinition/valueset-conceptOrder":["ext","ConceptOrder"]
+    "http://hl7.org/fhir/StructureDefinition/valueset-conceptOrder":["ext","ConceptOrder"],
+    "http://hl7.org/fhir/StructureDefinition/resource-effectivePeriod":["ext","EffectivePeriod"]
     }
+
+# file endings that keep every extension of a concept, the other formats write at most the known ones
+allExtensionsSupportedClasses = [".1.propcsv.csv", ".1.propcsv.xlsx", ".1.spreadct.xlsx", ".2.claml.xml"]
+
+def get_extension_class(url):
+    """Return the class of a known extension. Only the module of this extension is loaded."""
+    module_name, class_name = extensions_dict[url]
+    return getattr(__import__(module_name), class_name)
+
+def get_extension_context(url):
+    """Return the elements a known extension belongs to, for an unknown extension there are none."""
+    return get_extension_class(url).context if url in extensions_dict else ()
+
+def get_easy_extension(name, of_resource=False):
+    """Return the class of the known extension with this name in a table, or None.
+
+    of_resource -- True for the metadata (e.g. effectivePeriod), False for the columns of the concepts (e.g. conceptOrder)
+    """
+    for url, (_, class_name) in extensions_dict.items():
+        # only the element of a concept has a dot, e.g. ValueSet.compose.include
+        if class_name.lower() == name.lower() and of_resource == ("." not in get_extension_context(url)[0]):
+            return get_extension_class(url)
+
+def get_extension_urls(concept, element):
+    """Return the URLs of all extensions of the concept that have to be written to the element.
+
+    element -- e.g. ValueSet.compose.include.concept, compose.exclude has the same extensions as compose.include
+    """
+    used_urls = {extension.url for extension in getattr(concept, "extension", None) or []}
+    return [url for url in extensions_dict if url in used_urls and element in get_extension_context(url)]
+
+def get_unsupported_extensions(input):
+    """Return the names of all extensions of concepts that are not known for this resource, only allExtensionsSupportedClasses can keep them."""
+    resource = input.get_resource()
+    if resource not in ("CodeSystem", "ValueSet"):
+        return []
+    urls = dict.fromkeys(extension.url for concept in input.get_concept() for extension in getattr(concept, "extension", None) or [])
+    return ["concept.extension (" + str(url) + ")" for url in urls
+            if not any(element.startswith(resource + ".") for element in get_extension_context(url))]
 
 def ext_argument(value):
     """argparse type for -ext: only canonicals of the known extensions are allowed."""
@@ -210,16 +252,16 @@ def main() -> None:
     # activate the requested profiles (-prof and meta.profile of the input) and apply their checks
     prof.apply_shareable_compliance(input, args.profile)
 
-    # the expansion timestamp of a ValueSet is needed in any case, not only to append to the processed terminologies
+    # append to all processedTerminology lists, an unchanged terminology keeps its timestamp
     timestamp = args.conversionTimestamp if args.conversionTimestamp else default_conversion_timestamp()
-    if not getattr(input, "metadata_change_timestamp", None):
-        input.metadata_change_timestamp = timestamp
-
-    # append to all processedTerminology lists
     if args.appendProcessedTerminologyTo:
         input.processedTerminologies = args.appendProcessedTerminologyTo[0]
         for csv2AppendTo in args.appendProcessedTerminologyTo:
             timestamp = input.appendMetaDataTo(csv2AppendTo, timestamp)
+
+    # the expansion timestamp of a ValueSet is needed in any case. An expansion of the input is only copied, so it keeps its timestamp
+    if not getattr(input, "metadata_change_timestamp", None):
+        input.metadata_change_timestamp = args.conversionTimestamp or input.get_expansion_timestamp() or timestamp
 
     # sort the input
     if 'CodeSystem-' in input.filename:
@@ -229,6 +271,8 @@ def main() -> None:
 
     # the written outputs are needed for the round trip check
     written_outputs = {}
+    # the formats that did not get the filters and whole code systems of a ValueSet, see get_concept_with_code
+    outputs_without_definition = []
 
     # do the converting for every class known, or if fixed in output, once and break out the loop
     for oClass in listOClasses:
@@ -247,14 +291,32 @@ def main() -> None:
 
             # open a new file and export to output file
             output_path = args.output if args.output else args.input.replace(iClass,oClass)
-            with open(output_path, 'w', newline='', encoding='utf-8') as outfile:
-                startFormat = time.time()
-                outputClass.exporto(input, outfile, outputClass, args.argumentLanguage, args.includeHierarchyExtension4ValueSet)
-                print("*"+oClass+" (in "+str(round(time.time()-startFormat,3))+" seconds)")
+            try:
+                with open(output_path, 'w', newline='', encoding='utf-8') as outfile:
+                    startFormat = time.time()
+                    outputClass.exporto(input, outfile, outputClass, args.argumentLanguage, args.includeHierarchyExtension4ValueSet)
+                    print("*"+oClass+" (in "+str(round(time.time()-startFormat,3))+" seconds)")
+            except (Exception, SystemExit):
+                # do not leave an empty or incomplete output file
+                if os.path.exists(output_path):
+                    os.remove(output_path)
+                raise
             written_outputs[oClass] = output_path
+            if getattr(input, "definition_left_out", False):
+                outputs_without_definition.append(oClass)
+                input.definition_left_out = False
 
             if args.output != None: # if there is an fixed output, do the loop just once
                 break
+
+    if (unsupported_extensions := get_unsupported_extensions(input)) \
+            and (endings := [ending for ending in written_outputs if ending not in allExtensionsSupportedClasses]):
+        print("WARNING: the following extensions are not supported and were not written to " + ", ".join(endings) + ": "
+              + ", ".join(unsupported_extensions), file=sys.stderr)
+
+    if outputs_without_definition:
+        print("WARNING: filters and whole code systems are not supported and were not written to " + ", ".join(outputs_without_definition)
+              + ", only the concepts of the ValueSet.", file=sys.stderr)
 
     # round trip check of the input and optional rewrite of the input, it must never break the conversion
     if not args.roundtripSkip:
@@ -277,4 +339,6 @@ def main() -> None:
     print("-------------------- MaLaC-CT ended --------------------")
 
 if __name__ == "__main__":
+    # a message may contain characters that the console or a log file does not know, e.g. with cp1252 on Windows
+    sys.stdout.reconfigure(errors="backslashreplace")
     main()

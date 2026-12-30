@@ -1,7 +1,7 @@
 import enum
 import re
 from unittest import skip
-from malac_ct import extensions_dict
+from malac_ct import get_easy_extension
 import ext
 
 class FileStyle(enum.Enum):
@@ -155,11 +155,51 @@ def is_valid_fhir_datetime(value):
             return False
     return True
 
+def detect_encoding(path):
+    """Return the encoding of a propCSV: UTF-8 with or without BOM, otherwise cp1252, which Excel uses for a CSV on Windows.
+
+    UTF-8 has to be tried first. Reading UTF-8 as cp1252 usually ends without an error, but with wrong umlauts and accents.
+    """
+    try:
+        with open(path, 'r', encoding='utf-8-sig') as file:
+            for _ in file:
+                pass
+        return 'utf-8-sig'
+    except UnicodeDecodeError:
+        return 'cp1252'
+
+def parse_datetime(value, element_name, place):
+    """Check a FHIR dateTime of the metadata and return it as given. The date of a real Excel date cell is converted.
+
+    place -- where the value comes from, for the error message
+    """
+    value = str(value).strip()
+    if excel_date := re.fullmatch(r'(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)', value):
+        day, time = excel_date.groups()
+        value = day if time == "00:00:00" else day + "T" + time + "Z"
+    if value and not is_valid_fhir_datetime(value):
+        import sys
+        sys.exit("Invalid " + element_name + " format in " + place
+                 + ": expected a FHIR dateTime (YYYY, YYYY-MM, YYYY-MM-DD or YYYY-MM-DDThh:mm:ss.sss+zz:zz), but found '" + value + "'.")
+    return value
+
+def parse_period(value, element_name, place):
+    """Check a FHIR Period 'start|end' of the metadata. One of them may be empty, a single dateTime is the start."""
+    start, _, end = str(value).partition("|")
+    period = parse_datetime(start, element_name, place) + "|" + parse_datetime(end, element_name, place)
+    return period if period != "|" else None
+
+def parse_resource_extension(name, value, place):
+    """Return name and value of an entry of the metadata, if it is a known extension of the resource, e.g. effectivePeriod."""
+    extension_class = get_easy_extension(name, of_resource=True)
+    value = extension_class and extension_class.from_metadata(value, place)
+    return {name: value} if value else {}
+
 class PropCsvAndMaster():
     # following are use only in malac-ct
     parenting_by = None
 
-    def __init__(self, inFile = None, encoding='cp1252', file_style=FileStyle.propCSV):
+    def __init__(self, inFile = None, encoding=None, file_style=FileStyle.propCSV):
         self.resource = Resource
         self.id = None
         self.profiles = []
@@ -185,6 +225,7 @@ class PropCsvAndMaster():
         self.jurisdiction = []
         self.purpose = None
         self.copyright = None
+        self.resource_extension = {} # name and value of the known extensions of the resource, e.g. effectivePeriod
         self.concept = []
         # following are used only in ConceptMaps
         self.group = []
@@ -194,7 +235,7 @@ class PropCsvAndMaster():
         # following are used only in ValueSets
         self.immutable = None
         self.lockeddate = None
-        self.inactive = False
+        self.inactive = None
         # following are used only in CodeSystems
         self.casesensitive = None
         self.valueset = None
@@ -213,17 +254,15 @@ class PropCsvAndMaster():
                     inFile = inFile.replace(".data.1.spreadct.csv",".meta.1.spreadct.csv")
                     encoding = "utf-8"
 
-                # usally open file with special encoding because of Excel compatibility,
-                # see https://stackoverflow.com/questions/6588068/which-encoding-opens-csv-files-correctly-with-excel-on-both-mac-and-windows
-                with open(inFile, 'r', encoding=encoding) as csvfile:
+                with open(inFile, 'r', encoding=encoding or detect_encoding(inFile)) as csvfile:
                     # creating dictreader object
                     file = csv.reader(csvfile, quotechar='"', delimiter=';')
 
                     if file_style is FileStyle.propCSV:
                         # iterating over first two rows and append values to empty list
                         metaList = [file.__next__()]+[file.__next__()]
-                        # iterating over a empty row
-                        file.__next__()
+                        # iterating over a empty row, it may be missing if there are no concepts
+                        next(file, None)
                     elif file_style is FileStyle.spreadCT:
                         metaList = []
                         for metaLine in file:
@@ -255,33 +294,8 @@ class PropCsvAndMaster():
                         if 'extension' == metaObj: self.extension = metaList[1][i]
                         if 'modifierExtension' == metaObj: self.modifierextension = metaList[1][i]
                         if metaObj.startswith('identifier'): self.identifier.append(metaList[1][i])
-                        if 'date' == metaObj:
-                            # FHIR dateTime (YYYY, YYYY-MM, YYYY-MM-DD or YYYY-MM-DDThh:mm:ss.sss+zz:zz), kept as given
-                            date_value = metaList[1][i]
-
-                            # a real Excel date cell is read by pandas as a datetime, not as a string
-                            if hasattr(date_value, "isoformat"):
-                                import datetime
-                                if isinstance(date_value, datetime.datetime):
-                                    if date_value.tzinfo is not None:
-                                        date_value = date_value.isoformat()
-                                    else:
-                                        date_value = date_value.isoformat() + "Z"
-                                else:
-                                    date_value = date_value.isoformat()
-
-                                self.date = date_value
-                            elif date_value and not is_valid_fhir_datetime(str(date_value).strip()):
-                                import sys
-                                sys.exit(
-                                    "Invalid date format in sheet 'meta', cell B"
-                                    + str(i + 1)
-                                    + ": expected a FHIR dateTime (YYYY, YYYY-MM, YYYY-MM-DD or YYYY-MM-DDThh:mm:ss.sss+zz:zz), but found '"
-                                    + str(date_value)
-                                    + "'."
-                                )
-                            elif date_value:
-                                self.date = str(date_value).strip()
+                        if 'date' == metaObj: self.date = parse_datetime(metaList[1][i], "date", f"sheet 'meta', cell B{i + 1}") or None
+                        self.resource_extension.update(parse_resource_extension(metaObj, metaList[1][i], f"sheet 'meta', cell B{i + 1}"))
                         if 'experimental' == metaObj: self.experimental = parse_boolean(metaList[1][i], "experimental")
                         if 'publisher' == metaObj: self.publisher = metaList[1][i]
                         if metaObj.startswith('contact'):
@@ -293,6 +307,7 @@ class PropCsvAndMaster():
                         if 'purpose' == metaObj: self.purpose = metaList[1][i]
                         if 'copyright' == metaObj: self.copyright = metaList[1][i]
                         if 'immutable' == metaObj: self.immutable = metaList[1][i]
+                        if 'inactive' == metaObj: self.inactive = parse_boolean(metaList[1][i], "inactive")
                         if 'lockedDate' == metaObj: self.lockeddate = metaList[1][i]
                         if 'caseSensitive' == metaObj: self.casesensitive = metaList[1][i]
                         if 'valueSet' == metaObj: self.valueset = metaList[1][i]
@@ -338,7 +353,7 @@ class PropCsvAndMaster():
                         file = csv.reader(csvfile, quotechar='"', delimiter=';')
 
                     # iterating over the next row with headings for concepts
-                    headingList = file.__next__()
+                    headingList = next(file, [])
 
                     #initializing the body/content
                     self.cm_current_group = None
@@ -370,23 +385,12 @@ class PropCsvAndMaster():
                                         tempConcept.property.append(CSConcept.ConceptProperty(row[i]))
                                     elif 'extension' == headingList[i]:
                                         tempConcept.extension.append(Extension(row[i]))
-                                    else: # everything else should be a known extension or unknown property (aka easyProperties & easyExtensions)
-                                        foundOneExt = False
-                                        for extensionValueModule, extensionValueClass in extensions_dict.values():
-                                            if extensionValueClass.lower() == headingList[i].lower():
-                                                extModule = __import__(extensionValueModule)
-                                                extClass = getattr(extModule, extensionValueClass)
-                                                extClass.add_extension(tempConcept, row[i])
-                                                #tempConcept.extension.append(Extension(row[i]))
-                                                foundOneExt = True
-                                                break
-                                        if not foundOneExt:
-                                            prop_type = "string" # default type if none found in meta
-                                            for one_meta in metaList[1]:
-                                                if (tmp := one_meta.split("|"))[0] == headingList[i]:
-                                                    prop_type = tmp[3]
-                                                    break
-                                            tempConcept.property.append(CSConcept.ConceptProperty(headingList[i]+"|"+row[i]+"|"+prop_type))
+                                    elif extension_class := get_easy_extension(headingList[i]):
+                                        extension_class.add_extension(tempConcept, row[i])
+                                    else: # everything else should be a property (aka easyProperties)
+                                        # default type if none found in meta
+                                        prop_type = next((one.type.name for one in self.property if one.code == headingList[i]), "string")
+                                        tempConcept.property.append(CSConcept.ConceptProperty(headingList[i]+"|"+row[i]+"|"+prop_type))
                                 elif self.resource == self.resource.ValueSet:
                                     if 'system' == headingList[i]: tempConcept.system = row[i]
                                     elif 'version' == headingList[i]: tempConcept.version = row[i]
@@ -401,19 +405,22 @@ class PropCsvAndMaster():
                                     elif 'designation' == headingList[i]:
                                         tempConcept.designation.append(ConceptDesignation(row[i]))
                                     elif 'filter' == headingList[i]:
-                                        filterElements = row[i].split('|')
+                                        filterElements = row[i].split('|', 2) # the value may contain a |
+                                        if len(filterElements) != 3:
+                                            import sys
+                                            sys.exit("Invalid filter '" + row[i] + "' in row " + str(row_number) + ": expected property|op|value.")
                                         tempFilter = VSConcept.VSConceptFilter()
                                         tempFilter.property = filterElements[0]
                                         tempFilter.op = filterElements[1]
                                         tempFilter.value = filterElements[2]
-                                        tempConcept.filter = tempFilter # this is not a list!
+                                        tempConcept.filter.append(tempFilter)
                                     elif 'abstract' == headingList[i]:
                                         if row[i].strip().lower() in ("true", "yes", "1"):
                                             tempConcept.abstract = True
                                     elif 'inactive' == headingList[i]:
                                         if row[i].strip().lower() in ("true", "yes", "1"):
                                             tempConcept.inactive = True
-                                            self.inactive = True
+                                            if self.inactive is None: self.inactive = True
                                     elif 'exclude' == headingList[i]:
                                         if row[i].strip().lower() in ("true", "yes", "1"):
                                             tempConcept.exclude = True
@@ -422,20 +429,12 @@ class PropCsvAndMaster():
                                     elif 'parentByConceptOrder' == headingList[i]: # special handling of malac-ct addition if conceptOrder is used
                                         tempConcept.parentByConceptOrder = int(row[i])
                                         self.parenting_by = ParentingBy.set_unchangeable_parenting_by(self.parenting_by, ParentingBy.conceptOrder)
-                                    else: # Everything else should be a known extension or unknown designation (aka easyDesignation & easyExtensions),
+                                    elif extension_class := get_easy_extension(headingList[i]):
+                                        extension_class.add_extension(tempConcept, row[i])
+                                    else: # Everything else should be a designation (aka easyDesignation),
                                         # with a designation use inside https://termgit.elga.gv.at/CodeSystem/austrian-designation-use.
                                         # The valueset author should be aware that the CodeSystem should have that designations
-                                        foundOneExt = False
-                                        for extensionValueModule, extensionValueClass in extensions_dict.values():
-                                            if extensionValueClass.lower() == headingList[i].lower():
-                                                extModule = __import__(extensionValueModule)
-                                                extClass = getattr(extModule, extensionValueClass)
-                                                extClass.add_extension(tempConcept, row[i])
-                                                #tempConcept.extension.append(Extension(row[i]))
-                                                foundOneExt = True
-                                                break
-                                        if not foundOneExt:
-                                            tempConcept.designation.append(ConceptDesignation("|https://termgit.elga.gv.at/CodeSystem/austrian-designation-use^^"+headingList[i]+"^"+headingList[i]+"^|"+row[i]))
+                                        tempConcept.designation.append(ConceptDesignation("|https://termgit.elga.gv.at/CodeSystem/austrian-designation-use^^"+headingList[i]+"^"+headingList[i]+"^|"+row[i]))
 
 
                         # check for some invalid combinations on a concept level
@@ -492,41 +491,34 @@ class PropCsvAndMaster():
                         for one_concept in self.concept:
                             # setting the hierarchy level
                             one_concept.level = self.retrieve_level_of_VS_concept(one_concept)
+
+                        self.print_derived_expansion()
                     elif self.resource == self.resource.CodeSystem:
                         concept_dict = self.buildConceptDictWithAttr('code')
 
                         for one_concept in self.concept:
                             self.add_children_to_CS_concept(concept_dict, one_concept)
-            except UnicodeDecodeError:
-                print(" (because of some DecodeError, this terminology will be read again in utf-8 instead of cp1252)")
-                return PropCsvAndMaster.__init__(self, inFile, encoding='utf-8')
-        if self.resource == Resource.ConceptMap:
-            pass
-        elif self.parenting_by == ParentingBy.conceptOrder:
-            self.check_duplicate_codes_per_parent("parentByConceptOrder")
-        else:
-            self.check_duplicate_codes_per_parent()
+            except UnicodeDecodeError as error:
+                import sys
+                sys.exit("The encoding of " + str(inFile) + " is neither UTF-8 nor cp1252: " + str(error))
+        self.check_duplicate_codes()
 
-    def check_duplicate_codes_per_parent(self, check_parent_by="parent"):
-        if self.resource == Resource.ConceptMap:
-            return
-        if self.resource == self.resource.CodeSystem:
-            seen_codes = set()
-            duplicates = set()
-            for concept in self.concept:
-                if concept.code in seen_codes:
-                    duplicates.add(concept.code)
-                else:
-                    seen_codes.add(concept.code)
-        else:
-            path_duplicates = {}
-            for concept in self.concept:
-                path = get_full_path(concept)
-                key = (concept.code, concept.system, path)
-                if key in path_duplicates:
-                    raise DuplicateConceptError("Duplicate concept found: ", key)
-                else:
-                    path_duplicates[key] = concept.code
+    def check_duplicate_codes(self):
+        """A code may only exist once in a CodeSystem. In a ValueSet the same code may exist several times, if the code system or
+        the position in the hierarchy is different."""
+        in_valueset = self.get_resource() == "ValueSet"
+        seen = set()
+        for concept in self.concept:
+            # several filters for the same code system are allowed
+            if not concept.code:
+                continue
+            key = (concept.code, concept.system, get_full_path(concept)) if in_valueset else concept.code
+            if key in seen:
+                position = f" of {concept.system}" if in_valueset else ""
+                if in_valueset and concept.parent:
+                    position += f" below {concept.parent.code}"
+                raise DuplicateConceptError(f"Duplicate concept found: {concept.code}{position}")
+            seen.add(key)
 
     def parse_concept_map_data_row(self, heading_list, row, row_number):
         import sys
@@ -1057,6 +1049,13 @@ class PropCsvAndMaster():
     def get_copyright(self):
         return self.copyright if hasattr(self,"copyright") else None
 
+    def get_expansion_timestamp(self):
+        """Return the timestamp of the expansion of the input, only FHIR has one."""
+        return None
+
+    def get_resource_extension(self):
+        return self.resource_extension if hasattr(self,"resource_extension") else {}
+
     @trim_output
     def get_immutable(self):
         return self.immutable if hasattr(self,"immutable") else None
@@ -1179,7 +1178,7 @@ class PropCsvAndMaster():
 
         # if file is new, add headers
         try:
-            f = open(csvFilename)
+            f = open(csvFilename, encoding='utf-8-sig')
             f.close()
         except IOError:
             with open(csvFilename, 'a', encoding="utf8") as csvfile:
@@ -1187,8 +1186,9 @@ class PropCsvAndMaster():
 
         # file is existent, open and read into a dict with the second column as key
         import csv
-        reader = csv.reader(open(csvFilename), quoting=csv.QUOTE_NONE)
-        mydict = {row[1]:row for row in reader}
+        with open(csvFilename, encoding='utf-8-sig') as csvfile:
+            reader = csv.reader(csvfile, quoting=csv.QUOTE_NONE)
+            mydict = {row[1]:row for row in reader}
 
         # overwrite the first row with the now valid columns stated here
         mydict["canonical"] = terminology_metadata_csv_columns
@@ -1219,13 +1219,16 @@ class PropCsvAndMaster():
     def resolveTerminologyMapping(self, search_column, search_value, target_column, error_message=None, error_value=None):
         # check if the needed argument is given
         if not hasattr(self, "processedTerminologies"):
+            # without an error_message the value is optional, e.g. the version of a code system
+            if not error_message:
+                return error_value
             import sys
-            sys.exit('An outdated csv needs a terminologies list for gaining OIDs, given with "-appndProcTermTo".\n')
+            sys.exit('For "%s" a terminologies list is needed for gaining the %s, given with "-appndProcTermTo".\n' % (search_value, target_column))
 
         # import the csv when its the first time used
         if type(self.processedTerminologies) is not list:
             import csv
-            with open(self.processedTerminologies, 'r', newline='') as file:
+            with open(self.processedTerminologies, 'r', newline='', encoding='utf-8-sig') as file:
                 csvFile = csv.DictReader(file, delimiter=',')
                 self.processedTerminologies = []
                 # displaying the contents of the CSV file
@@ -1258,6 +1261,60 @@ class PropCsvAndMaster():
 
     def gainVersionFromOid(self, oid):
         return self.resolveTerminologyMapping('oid', oid, 'version')
+
+    def get_concept_with_code(self):
+        """Return the concepts for a format that can not store the filters and whole code systems of a ValueSet, these entries have no code.
+
+        definition_left_out is set, if there are such entries, so that malac_ct.main can name the format in a warning.
+        """
+        concepts = self.get_concept()
+        if self.get_resource() != 'ValueSet':
+            return concepts
+        self.definition_left_out = any(concept.is_definition() for concept in concepts)
+        return [concept for concept in concepts if concept.code]
+
+    def get_compose_and_expansion(self):
+        """Return the concepts of a ValueSet as two lists: the entries of the compose and the concepts of the expansion.
+
+        Only FHIR stores them separately (see fhir4_valueset), for all other formats they are derived from the code systems:
+        A concept comes from the expansion, if its code system also has a filter or is included as a whole. All other concepts are
+        listed in the compose. An expansion has to be complete, so without a concept for every filter and every whole code system
+        there is none and all concepts are listed in the compose.
+        """
+        concepts = self.get_concept()
+        listed = [concept for concept in concepts if concept.code and not concept.exclude]
+        definitions = [concept for concept in concepts if concept.is_definition()]
+        if not definitions:
+            return concepts, listed
+        included_systems = {concept.system for concept in definitions if not concept.exclude}
+        if not included_systems or not included_systems <= {concept.system for concept in listed}:
+            return concepts, []
+        return [concept for concept in concepts if not concept.code or concept.exclude or concept.system not in included_systems], listed
+
+    def print_derived_expansion(self):
+        """Show how the concepts read from propCSV or spreadCT are used, see get_compose_and_expansion."""
+        import sys
+        compose, expansion = self.get_compose_and_expansion()
+        if systems := sorted({concept.system or "a missing system" for concept in set(expansion) - set(compose)}):
+            print(" (the concepts of " + ", ".join(systems) + " are read as the expansion of the filter or whole code system)")
+        if not expansion and any(concept.parent or concept.abstract or concept.inactive for concept in compose):
+            print("WARNING: the ValueSet has a filter or a whole code system without concepts, so it has no complete expansion. "
+                  "Without an expansion, FHIR can not contain the columns parent, abstract and inactive.", file=sys.stderr)
+
+    def warn_not_derivable_concepts(self):
+        """Name the concepts that will be read differently from propCSV or spreadCT."""
+        import sys
+        def names(compose, expansion):
+            compose, expansion = set(compose), set(expansion)
+            return {concept: "|".join(["compose"] * (concept in compose) + ["expansion"] * (concept in expansion)) for concept in compose | expansion}
+        original = names(*self.get_compose_and_expansion())
+        derived = names(*PropCsvAndMaster.get_compose_and_expansion(self))
+        different = [concept.code + " (" + original[concept] + " -> " + derived[concept] + ")"
+                     for concept in self.get_concept() if original.get(concept) != derived.get(concept)]
+        if different:
+            print("WARNING: propCSV and spreadCT can not store, if a concept belongs to the compose or to the expansion of a ValueSet with a filter "
+                  "or a whole code system. These concepts will be read differently: " + ", ".join(different[:10])
+                  + (" and " + str(len(different) - 10) + " more" if len(different) > 10 else ""), file=sys.stderr)
 
     def buildConceptDictWithAttr(self, *stringAttrAsKeys):
         tmpDict = {}
@@ -1382,9 +1439,10 @@ class PropCsvAndMaster():
                 csv_meta.append(("jurisdiction",oneJurisdiction))
         if tmp := self.get_purpose(): csv_meta.append(("purpose",tmp))
         if tmp := self.get_copyright(): csv_meta.append(("copyright",tmp))
+        csv_meta.extend(self.get_resource_extension().items())
         if (tmp := parse_boolean(self.get_immutable(), "immutable")) is not None: csv_meta.append(("immutable",str(tmp).lower()))
         if tmp := self.get_lockeddate(): csv_meta.append(("lockedDate",tmp))
-        if tmp := self.get_inactive(): csv_meta.append(("inactive",tmp))
+        if (tmp := parse_boolean(self.get_inactive(), "inactive")) is not None: csv_meta.append(("inactive",tmp))
         if (tmp := parse_boolean(self.get_casesensitive(), "caseSensitive")) is not None: csv_meta.append(("caseSensitive",str(tmp).lower()))
         if tmp := self.get_valueset(): csv_meta.append(("valueSet",tmp))
         if tmp := self.get_hierarchymeaning(): csv_meta.append(("hierarchyMeaning",tmp.value))
@@ -1411,7 +1469,8 @@ class PropCsvAndMaster():
         # check if there are multiple concepts with the same code and system, so that parentingByConceptOrder is used
         # OR is the conceptOrder explicitly in use
         if self.get_resource() == 'ValueSet':
-            if len(conceptList) > len(self.buildConceptDictWithAttr('code', 'system')) or next((concept for concept in conceptList if concept.has_extension(ext.ConceptOrder.extension_canonical)), False):
+            self.warn_not_derivable_concepts()
+            if len([concept for concept in conceptList if concept.code]) > len(self.buildConceptDictWithAttr('code', 'system')) or next((concept for concept in conceptList if concept.has_extension(ext.ConceptOrder.extension_canonical)), False):
                 self.parenting_by = ParentingBy.conceptOrder
             else:
                 self.parenting_by = ParentingBy.parentAndSystem
@@ -2184,13 +2243,11 @@ class CSConcept():
                 self.value = None
                 self.type = PropertyCodeType
             else:
-                propertyElements = str.split('|')
-                self.code = propertyElements[0]
-                self.type = PropertyCodeType[propertyElements[2].lower()]
-                if self.type == PropertyCodeType.coding:
-                    self.value = Coding(propertyElements[1])
-                else:
-                    self.value = propertyElements[1]
+                # the value may contain a |
+                self.code, value_and_type = str.split('|', 1)
+                value, type_name = value_and_type.rsplit('|', 1)
+                self.type = PropertyCodeType[type_name.lower()]
+                self.value = Coding(value) if self.type == PropertyCodeType.coding else value
 
         # only used for sort
         @trim_output
@@ -2229,6 +2286,10 @@ class VSConcept():
         self.abstract = False
         self.inactive = False
         self.extension = []
+
+    def is_definition(self):
+        """True for an include or exclude without listed concepts: a filter or a whole code system."""
+        return not self.code and bool(self.system or self.filter)
 
     # created only for sorting, shouldn't be used for anything else
     @trim_output
