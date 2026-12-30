@@ -505,36 +505,24 @@ class PropCsvAndMaster():
             except UnicodeDecodeError:
                 print(" (because of some DecodeError, this terminology will be read again in utf-8 instead of cp1252)")
                 return PropCsvAndMaster.__init__(self, inFile, encoding='utf-8')
-        if self.resource == Resource.ConceptMap:
-            pass
-        elif self.parenting_by == ParentingBy.conceptOrder:
-            self.check_duplicate_codes_per_parent("parentByConceptOrder")
-        else:
-            self.check_duplicate_codes_per_parent()
+        self.check_duplicate_codes()
 
-    def check_duplicate_codes_per_parent(self, check_parent_by="parent"):
-        if self.resource == Resource.ConceptMap:
-            return
-        if self.resource == self.resource.CodeSystem:
-            seen_codes = set()
-            duplicates = set()
-            for concept in self.concept:
-                if concept.code in seen_codes:
-                    duplicates.add(concept.code)
-                else:
-                    seen_codes.add(concept.code)
-        else:
-            path_duplicates = {}
-            for concept in self.concept:
-                # several filters for the same code system are allowed
-                if not concept.code:
-                    continue
-                path = get_full_path(concept)
-                key = (concept.code, concept.system, path)
-                if key in path_duplicates:
-                    raise DuplicateConceptError("Duplicate concept found: ", key)
-                else:
-                    path_duplicates[key] = concept.code
+    def check_duplicate_codes(self):
+        """A code may only exist once in a CodeSystem. In a ValueSet the same code may exist several times, if the code system or
+        the position in the hierarchy is different."""
+        in_valueset = self.get_resource() == "ValueSet"
+        seen = set()
+        for concept in self.concept:
+            # several filters for the same code system are allowed
+            if not concept.code:
+                continue
+            key = (concept.code, concept.system, get_full_path(concept)) if in_valueset else concept.code
+            if key in seen:
+                position = f" of {concept.system}" if in_valueset else ""
+                if in_valueset and concept.parent:
+                    position += f" below {concept.parent.code}"
+                raise DuplicateConceptError(f"Duplicate concept found: {concept.code}{position}")
+            seen.add(key)
 
     def parse_concept_map_data_row(self, heading_list, row, row_number):
         import sys

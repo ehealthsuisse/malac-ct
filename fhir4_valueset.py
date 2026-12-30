@@ -326,14 +326,12 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
                     # recrusivly parse the information in the contains
                     self.parse_expansion_contains_information(0, tmp, concept_code_dict, the_from_expand_sorted_list)
                     
-                    # duplicate check for parentless codes
-                    self.check_parentless_for_duplicates(concept_code_dict)
-                    
                     # add everything that is not part of the expansion on the end of the list: filters, whole code systems, excluded concepts
                     # and, in an (invalid) fhir xml, concepts of the include that are missing in the expansion
                     ids_in_expansion = {id(concept) for concept in the_from_expand_sorted_list}
                     only_in_compose = [concept for concept in self.concept if id(concept) not in ids_in_expansion]
                     self.concept = the_from_expand_sorted_list + only_in_compose
+                    self.check_duplicate_codes()
 
                     # an include with only ValueSet.compose.include.valueSet can not be converted, so the concepts of the expansion have to
                     # be written to the compose instead of the definition
@@ -356,16 +354,6 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
         concepts = self.get_concept()
         return ([concept for concept in concepts if concept not in self.only_in_expansion],
                 [concept for concept in concepts if concept.code and not concept.exclude and concept not in self.only_in_compose])
-
-    def check_parentless_for_duplicates(self, dict):
-        seen_codes = []
-
-        for concept in dict.values():
-            if concept.parent is None:
-                if concept.code in seen_codes or hasattr(concept, "same_code_and_same_system"):
-                    raise pcam.DuplicateConceptError(f"Duplicate concept code found: {concept.code}")
-                else:
-                    seen_codes.append(concept.code)
 
     def parse_include_information(include_list, exclude=False):
         """Parse the given include_list (of type ValueSet_Include, i.e. ValueSet.compose.include or ValueSet.compose.exclude)
@@ -530,8 +518,6 @@ class ValueSet(supermod.ValueSet, pcam.PropCsvAndMaster):
 
                 # if a parent has been specified add the_concept to the parent's member
                 if parent:
-                    # duplicate check for codes with parents
-                    pcam.check_for_duplicates(the_concept, parent.member)
                     # setting theConcept as child of the parent
                     parent.member.append(the_concept)
                     # setting the parent of one_concept
