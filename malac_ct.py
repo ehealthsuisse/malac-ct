@@ -1,5 +1,6 @@
 import argparse
 from datetime import datetime
+import os
 import sys
 import time
 import prof
@@ -30,12 +31,40 @@ listIClasses = listOClasses | {
 # file endings that are supported for ConceptMaps, all other formats only support CodeSystems and ValueSets
 conceptMapSupportedClasses = [".1.propcsv.csv", ".1.propcsv.xlsx", ".1.spreadct.xlsx", ".4.fhir.xml", ".4.fhir.json"]
 
-# dictionary of extensions that may be activated by using the "-ext" parameter and specifying the corresponding canonical URL
+# dictionary of the known extensions, they may be activated by using the "-ext" parameter and specifying the corresponding canonical URL
+# the class contains everything else, e.g. the elements the extension belongs to (context)
 extensions_dict = {
     "http://hl7.at/fhir/HL7ATCoreProfiles/4.0.1/StructureDefinition/at-core-ext-valueset-systemoid":["ext_aut", "SystemOid"],
     "http://hl7.org/fhir/StructureDefinition/codesystem-replacedby":["ext","ReplacedBy"], #TODO specific FHIR version?
     "http://hl7.org/fhir/StructureDefinition/valueset-conceptOrder":["ext","ConceptOrder"]
     }
+
+# file endings that keep every extension of a concept, the other formats write at most the known ones
+allExtensionsSupportedClasses = [".1.propcsv.csv", ".1.propcsv.xlsx", ".1.spreadct.xlsx", ".2.claml.xml"]
+
+def get_extension_context(url):
+    """Return the elements a known extension belongs to, for an unknown extension there are none. Only the module of this extension is loaded."""
+    if url not in extensions_dict:
+        return ()
+    module_name, class_name = extensions_dict[url]
+    return getattr(__import__(module_name), class_name).context
+
+def get_extension_urls(concept, element):
+    """Return the URLs of all extensions of the concept that have to be written to the element.
+
+    element -- e.g. ValueSet.compose.include.concept, compose.exclude has the same extensions as compose.include
+    """
+    used_urls = {extension.url for extension in getattr(concept, "extension", None) or []}
+    return [url for url in extensions_dict if url in used_urls and element in get_extension_context(url)]
+
+def get_unsupported_extensions(input):
+    """Return the names of all extensions of concepts that are not known for this resource, only allExtensionsSupportedClasses can keep them."""
+    resource = input.get_resource()
+    if resource not in ("CodeSystem", "ValueSet"):
+        return []
+    urls = dict.fromkeys(extension.url for concept in input.get_concept() for extension in getattr(concept, "extension", None) or [])
+    return ["concept.extension (" + str(url) + ")" for url in urls
+            if not any(element.startswith(resource + ".") for element in get_extension_context(url))]
 
 def ext_argument(value):
     """argparse type for -ext: only canonicals of the known extensions are allowed."""
@@ -229,6 +258,8 @@ def main() -> None:
 
     # the written outputs are needed for the round trip check
     written_outputs = {}
+    # the formats that did not get the filters and whole code systems of a ValueSet, see get_concept_with_code
+    outputs_without_definition = []
 
     # do the converting for every class known, or if fixed in output, once and break out the loop
     for oClass in listOClasses:
@@ -247,14 +278,32 @@ def main() -> None:
 
             # open a new file and export to output file
             output_path = args.output if args.output else args.input.replace(iClass,oClass)
-            with open(output_path, 'w', newline='', encoding='utf-8') as outfile:
-                startFormat = time.time()
-                outputClass.exporto(input, outfile, outputClass, args.argumentLanguage, args.includeHierarchyExtension4ValueSet)
-                print("*"+oClass+" (in "+str(round(time.time()-startFormat,3))+" seconds)")
+            try:
+                with open(output_path, 'w', newline='', encoding='utf-8') as outfile:
+                    startFormat = time.time()
+                    outputClass.exporto(input, outfile, outputClass, args.argumentLanguage, args.includeHierarchyExtension4ValueSet)
+                    print("*"+oClass+" (in "+str(round(time.time()-startFormat,3))+" seconds)")
+            except (Exception, SystemExit):
+                # do not leave an empty or incomplete output file
+                if os.path.exists(output_path):
+                    os.remove(output_path)
+                raise
             written_outputs[oClass] = output_path
+            if getattr(input, "definition_left_out", False):
+                outputs_without_definition.append(oClass)
+                input.definition_left_out = False
 
             if args.output != None: # if there is an fixed output, do the loop just once
                 break
+
+    if (unsupported_extensions := get_unsupported_extensions(input)) \
+            and (endings := [ending for ending in written_outputs if ending not in allExtensionsSupportedClasses]):
+        print("WARNING: the following extensions are not supported and were not written to " + ", ".join(endings) + ": "
+              + ", ".join(unsupported_extensions), file=sys.stderr)
+
+    if outputs_without_definition:
+        print("WARNING: filters and whole code systems are not supported and were not written to " + ", ".join(outputs_without_definition)
+              + ", only the concepts of the ValueSet.", file=sys.stderr)
 
     # round trip check of the input and optional rewrite of the input, it must never break the conversion
     if not args.roundtripSkip:
