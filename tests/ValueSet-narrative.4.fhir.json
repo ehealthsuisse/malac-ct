@@ -1,0 +1,76 @@
+{
+  "resourceType": "ValueSet",
+  "id": "narrative",
+  "meta": {
+    "lastUpdated": "2024-06-01T10:00:00+02:00",
+    "source": "http://example.org/source",
+    "tag": [
+      {
+        "system": "http://example.org/tags",
+        "code": "published"
+      }
+    ]
+  },
+  "text": {
+    "status": "generated",
+    "div": "<div xmlns=\"http://www.w3.org/1999/xhtml\"><p>Gesundheitsfachperson, professionnel de la santé</p></div>"
+  },
+  "contained": [
+    {
+      "resourceType": "CodeSystem",
+      "id": "helper",
+      "status": "draft",
+      "content": "complete"
+    }
+  ],
+  "extension": [
+    {
+      "url": "http://hl7.org/fhir/StructureDefinition/resource-effectivePeriod",
+      "valuePeriod": {
+        "start": "2024-06-01"
+      }
+    },
+    {
+      "url": "http://hl7.org/fhir/StructureDefinition/resource-lastReviewDate",
+      "valueDate": "2024-06-01"
+    }
+  ],
+  "url": "http://example.org/ValueSet/narrative",
+  "version": "1.0.0",
+  "name": "Narrative",
+  "title": "Rollen für Übersetzungen",
+  "status": "draft",
+  "compose": {
+    "include": [
+      {
+        "system": "http://example.org/cs/roles",
+        "concept": [
+          {
+            "code": "HCP",
+            "display": "Healthcare professional",
+            "designation": [
+              {
+                "language": "de-CH",
+                "value": "Gesundheitsfachperson für Ärzte"
+              },
+              {
+                "language": "fr-CH",
+                "value": "Professionnel de la santé"
+              }
+            ]
+          },
+          {
+            "code": "REP",
+            "display": "Representative",
+            "designation": [
+              {
+                "language": "fr-CH",
+                "value": "Représentant"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

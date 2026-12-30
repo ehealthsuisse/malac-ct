@@ -25,7 +25,6 @@ from lxml import etree as etree_
 import fhir4_codesystem_super as supermod
 import prop_csv_and_master as pcam
 import fhir4_cs_vs_cm as f4csvscm
-from ext import ReplacedBy
 
 def parsexml_(infile, parser=None, **kwargs):
     if parser is None:
@@ -173,6 +172,9 @@ class CodeSystem(supermod.CodeSystem, pcam.PropCsvAndMaster):
     @pcam.trim_output
     def get_copyright(self):
         return f4csvscm.get_copyright(super())
+
+    def get_resource_extension(self):
+        return f4csvscm.get_resource_extension(super(), "CodeSystem")
 
     @pcam.trim_output
     def get_casesensitive(self):
@@ -524,8 +526,7 @@ class CodeSystem(supermod.CodeSystem, pcam.PropCsvAndMaster):
         for one_concept in concept_list:
             the_concept = CodeSystem_ConceptSub()
 
-            # add replaceBy extension
-            f4csvscm.exporto_extension(globals(), the_concept, one_concept, ReplacedBy.extension_canonical)
+            f4csvscm.exporto_extensions(globals(), the_concept, one_concept, 'CodeSystem.concept')
 
             if tmp := one_concept.code:
                 the_concept.set_code(codeSub(value=tmp))

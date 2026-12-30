@@ -360,6 +360,9 @@ class ConceptMap(supermod.ConceptMap, pcam.PropCsvAndMaster):
     def get_copyright(self):
         return f4csvscm.get_copyright(super())
 
+    def get_resource_extension(self):
+        return f4csvscm.get_resource_extension(super(), "ConceptMap")
+
     @pcam.trim_output
     def get_immutable(self):
         """Return ConceptMap.immutable. Field from ValueSet.
