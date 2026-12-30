@@ -211,6 +211,12 @@ class ClaML3Sub(supermod.ClaML3, pcam.PropCsvAndMaster):
     def get_copyright(self):
         return get_Meta_with_name(self,'copyright')
 
+    def get_resource_extension(self):
+        resource_extension = {}
+        for one_meta in self.get_Classification()[0].get_Meta():
+            resource_extension.update(pcam.parse_resource_extension(one_meta.get_name(), one_meta.get_value(), "a ClaML Meta"))
+        return resource_extension
+
     @pcam.trim_output
     def get_casesensitive(self):
         return get_Meta_with_name(self,'caseSensitive')
@@ -399,6 +405,7 @@ class ClaML3Sub(supermod.ClaML3, pcam.PropCsvAndMaster):
                 metas.append(MetaSub('jurisdiction',oneJurisdiction))
         if tmp := self.get_purpose(): metas.append(MetaSub("purpose",tmp))
         if tmp := self.get_copyright(): metas.append(MetaSub("copyright",tmp))
+        metas.extend(MetaSub(name, value) for name, value in self.get_resource_extension().items())
         if tmp := self.get_immutable(): metas.append(MetaSub("immutable",tmp))
         if tmp := self.get_lockeddate(): metas.append(MetaSub("lockedDate",tmp))
         if tmp := self.get_inactive(): metas.append(MetaSub("inactive",tmp))
@@ -420,7 +427,7 @@ class ClaML3Sub(supermod.ClaML3, pcam.PropCsvAndMaster):
         # end list of metaelements
 
         classes = []
-        if tmp := self.get_concept():
+        if tmp := self.get_concept_with_code():
             for oneConcept in tmp:
                 theClass = None
                 theClass = ClassSub()
