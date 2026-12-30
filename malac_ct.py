@@ -31,23 +31,36 @@ listIClasses = listOClasses | {
 # file endings that are supported for ConceptMaps, all other formats only support CodeSystems and ValueSets
 conceptMapSupportedClasses = [".1.propcsv.csv", ".1.propcsv.xlsx", ".1.spreadct.xlsx", ".4.fhir.xml", ".4.fhir.json"]
 
-# dictionary of the known extensions, they may be activated by using the "-ext" parameter and specifying the corresponding canonical URL
-# the class contains everything else, e.g. the elements the extension belongs to (context)
+# dictionary of the known extensions, they are always kept, if they are part of the input. "-ext" only adds a missing SystemOid
+# the class contains everything else, e.g. the elements the extension belongs to (context), its name is also the name in tables
 extensions_dict = {
     "http://hl7.at/fhir/HL7ATCoreProfiles/4.0.1/StructureDefinition/at-core-ext-valueset-systemoid":["ext_aut", "SystemOid"],
     "http://hl7.org/fhir/StructureDefinition/codesystem-replacedby":["ext","ReplacedBy"], #TODO specific FHIR version?
-    "http://hl7.org/fhir/StructureDefinition/valueset-conceptOrder":["ext","ConceptOrder"]
+    "http://hl7.org/fhir/StructureDefinition/valueset-conceptOrder":["ext","ConceptOrder"],
+    "http://hl7.org/fhir/StructureDefinition/resource-effectivePeriod":["ext","EffectivePeriod"]
     }
 
 # file endings that keep every extension of a concept, the other formats write at most the known ones
 allExtensionsSupportedClasses = [".1.propcsv.csv", ".1.propcsv.xlsx", ".1.spreadct.xlsx", ".2.claml.xml"]
 
-def get_extension_context(url):
-    """Return the elements a known extension belongs to, for an unknown extension there are none. Only the module of this extension is loaded."""
-    if url not in extensions_dict:
-        return ()
+def get_extension_class(url):
+    """Return the class of a known extension. Only the module of this extension is loaded."""
     module_name, class_name = extensions_dict[url]
-    return getattr(__import__(module_name), class_name).context
+    return getattr(__import__(module_name), class_name)
+
+def get_extension_context(url):
+    """Return the elements a known extension belongs to, for an unknown extension there are none."""
+    return get_extension_class(url).context if url in extensions_dict else ()
+
+def get_easy_extension(name, of_resource=False):
+    """Return the class of the known extension with this name in a table, or None.
+
+    of_resource -- True for the metadata (e.g. effectivePeriod), False for the columns of the concepts (e.g. conceptOrder)
+    """
+    for url, (_, class_name) in extensions_dict.items():
+        # only the element of a concept has a dot, e.g. ValueSet.compose.include
+        if class_name.lower() == name.lower() and of_resource == ("." not in get_extension_context(url)[0]):
+            return get_extension_class(url)
 
 def get_extension_urls(concept, element):
     """Return the URLs of all extensions of the concept that have to be written to the element.

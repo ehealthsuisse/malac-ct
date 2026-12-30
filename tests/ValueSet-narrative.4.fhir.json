@@ -29,6 +29,10 @@
       "valuePeriod": {
         "start": "2024-06-01"
       }
+    },
+    {
+      "url": "http://hl7.org/fhir/StructureDefinition/resource-lastReviewDate",
+      "valueDate": "2024-06-01"
     }
   ],
   "url": "http://example.org/ValueSet/narrative",

@@ -18,7 +18,7 @@ TEST_DIR = Path(__file__).resolve().parent
 FIXTURE = TEST_DIR / "ValueSet-narrative.4.fhir.json"
 TERMINOLOGIES = TEST_DIR / "terminologies.csv"
 LOST = ["ValueSet.text", "ValueSet.contained",
-           "ValueSet.extension (http://hl7.org/fhir/StructureDefinition/resource-effectivePeriod)",
+           "ValueSet.extension (http://hl7.org/fhir/StructureDefinition/resource-lastReviewDate)",
            "ValueSet.meta"]
 
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
@@ -78,6 +78,7 @@ def test_lost_elements_are_named_for_xml(tmp_path):
         <text><status value="generated"/><div xmlns="http://www.w3.org/1999/xhtml">x</div></text>
         <contained><CodeSystem><id value="helper"/></CodeSystem></contained>
         <extension url="http://hl7.org/fhir/StructureDefinition/resource-effectivePeriod"><valuePeriod><start value="2024-06-01"/></valuePeriod></extension>
+        <extension url="http://hl7.org/fhir/StructureDefinition/resource-lastReviewDate"><valueDate value="2024-06-01"/></extension>
         <url value="http://example.org/ValueSet/narrative"/><status value="draft"/>
         <compose><include><system value="http://example.org/cs/roles"/><concept><code value="HCP"/></concept></include></compose></ValueSet>""", encoding="utf-8")
 
@@ -265,7 +266,8 @@ def test_rewritten_input_names_the_removed_elements(tmp_path, monkeypatch, capsy
     out = capsys.readouterr().out
     assert sorted(out.split("were removed from the input: ")[1].splitlines()[0].split(", ")) == sorted(LOST)
     rewritten = json.loads(input_file.read_text(encoding="utf-8"))
-    assert not {"text", "contained", "extension"} & rewritten.keys()
+    assert not {"text", "contained"} & rewritten.keys()
+    assert [extension["url"] for extension in rewritten["extension"]] == ["http://hl7.org/fhir/StructureDefinition/resource-effectivePeriod"]
     assert not {"lastUpdated", "source", "tag"} & rewritten.get("meta", {}).keys()
     assert _designations(input_file) == _designations(FIXTURE)
 

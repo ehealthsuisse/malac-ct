@@ -1,5 +1,5 @@
 import sys
-from malac_ct import extensions_dict, get_extension_urls
+from malac_ct import extensions_dict, get_easy_extension, get_extension_class, get_extension_context, get_extension_urls
 import prop_csv_and_master as pcam
 import fhir4_codesystem as f4cs
 import fhir4_valueset as f4vs
@@ -344,6 +344,17 @@ def get_copyright(self):
         return tmp.get_value()
     return None
 
+def get_resource_extension(self, resource):
+    """Return name and value of the known extensions of the resource, e.g. effectivePeriod. The name is the same as in tables.
+    """
+    resource_extension = {}
+    for one_extension in self.get_extension():
+        if resource in get_extension_context(url := one_extension.get_url()):
+            extension_class = get_extension_class(url)
+            if value := extension_class.from_fhir(one_extension):
+                resource_extension[pcam.first_char_to_lower(extension_class.__name__)] = value
+    return resource_extension
+
 def prof_add_profile(self, globals, canonical):
     """Add the canonical to meta.profile of the resource, if it is not yet part of it.
 
@@ -618,6 +629,13 @@ def exporto(self, globals, fhir_resource):
 
     if tmp := self.get_copyright():
         fhir_resource.set_copyright(globals.get('markdownSub')(value=tmp))
+
+    for name, value in self.get_resource_extension().items():
+        extension_class = get_easy_extension(name, of_resource=True)
+        if self.get_resource() in extension_class.context:
+            the_extension = globals.get('ExtensionSub')(url=extension_class.extension_canonical)
+            extension_class.to_fhir(globals, the_extension, value)
+            fhir_resource.add_extension(the_extension)
 
 def exporto_profiles(self, globals, fhir_resource):
     # CodeSystem.meta.profile or ValueSet.meta.profile

@@ -1,7 +1,7 @@
 import enum
 import re
 from unittest import skip
-from malac_ct import extensions_dict
+from malac_ct import get_easy_extension
 import ext
 
 class FileStyle(enum.Enum):
@@ -155,6 +155,33 @@ def is_valid_fhir_datetime(value):
             return False
     return True
 
+def parse_datetime(value, element_name, place):
+    """Check a FHIR dateTime of the metadata and return it as given. The date of a real Excel date cell is converted.
+
+    place -- where the value comes from, for the error message
+    """
+    value = str(value).strip()
+    if excel_date := re.fullmatch(r'(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)', value):
+        day, time = excel_date.groups()
+        value = day if time == "00:00:00" else day + "T" + time + "Z"
+    if value and not is_valid_fhir_datetime(value):
+        import sys
+        sys.exit("Invalid " + element_name + " format in " + place
+                 + ": expected a FHIR dateTime (YYYY, YYYY-MM, YYYY-MM-DD or YYYY-MM-DDThh:mm:ss.sss+zz:zz), but found '" + value + "'.")
+    return value
+
+def parse_period(value, element_name, place):
+    """Check a FHIR Period 'start|end' of the metadata. One of them may be empty, a single dateTime is the start."""
+    start, _, end = str(value).partition("|")
+    period = parse_datetime(start, element_name, place) + "|" + parse_datetime(end, element_name, place)
+    return period if period != "|" else None
+
+def parse_resource_extension(name, value, place):
+    """Return name and value of an entry of the metadata, if it is a known extension of the resource, e.g. effectivePeriod."""
+    extension_class = get_easy_extension(name, of_resource=True)
+    value = extension_class and extension_class.from_metadata(value, place)
+    return {name: value} if value else {}
+
 class PropCsvAndMaster():
     # following are use only in malac-ct
     parenting_by = None
@@ -185,6 +212,7 @@ class PropCsvAndMaster():
         self.jurisdiction = []
         self.purpose = None
         self.copyright = None
+        self.resource_extension = {} # name and value of the known extensions of the resource, e.g. effectivePeriod
         self.concept = []
         # following are used only in ConceptMaps
         self.group = []
@@ -255,33 +283,8 @@ class PropCsvAndMaster():
                         if 'extension' == metaObj: self.extension = metaList[1][i]
                         if 'modifierExtension' == metaObj: self.modifierextension = metaList[1][i]
                         if metaObj.startswith('identifier'): self.identifier.append(metaList[1][i])
-                        if 'date' == metaObj:
-                            # FHIR dateTime (YYYY, YYYY-MM, YYYY-MM-DD or YYYY-MM-DDThh:mm:ss.sss+zz:zz), kept as given
-                            date_value = metaList[1][i]
-
-                            # a real Excel date cell is read by pandas as a datetime, not as a string
-                            if hasattr(date_value, "isoformat"):
-                                import datetime
-                                if isinstance(date_value, datetime.datetime):
-                                    if date_value.tzinfo is not None:
-                                        date_value = date_value.isoformat()
-                                    else:
-                                        date_value = date_value.isoformat() + "Z"
-                                else:
-                                    date_value = date_value.isoformat()
-
-                                self.date = date_value
-                            elif date_value and not is_valid_fhir_datetime(str(date_value).strip()):
-                                import sys
-                                sys.exit(
-                                    "Invalid date format in sheet 'meta', cell B"
-                                    + str(i + 1)
-                                    + ": expected a FHIR dateTime (YYYY, YYYY-MM, YYYY-MM-DD or YYYY-MM-DDThh:mm:ss.sss+zz:zz), but found '"
-                                    + str(date_value)
-                                    + "'."
-                                )
-                            elif date_value:
-                                self.date = str(date_value).strip()
+                        if 'date' == metaObj: self.date = parse_datetime(metaList[1][i], "date", f"sheet 'meta', cell B{i + 1}") or None
+                        self.resource_extension.update(parse_resource_extension(metaObj, metaList[1][i], f"sheet 'meta', cell B{i + 1}"))
                         if 'experimental' == metaObj: self.experimental = parse_boolean(metaList[1][i], "experimental")
                         if 'publisher' == metaObj: self.publisher = metaList[1][i]
                         if metaObj.startswith('contact'):
@@ -370,20 +373,12 @@ class PropCsvAndMaster():
                                         tempConcept.property.append(CSConcept.ConceptProperty(row[i]))
                                     elif 'extension' == headingList[i]:
                                         tempConcept.extension.append(Extension(row[i]))
-                                    else: # everything else should be a known extension or unknown property (aka easyProperties & easyExtensions)
-                                        foundOneExt = False
-                                        for extensionValueModule, extensionValueClass in extensions_dict.values():
-                                            if extensionValueClass.lower() == headingList[i].lower():
-                                                extModule = __import__(extensionValueModule)
-                                                extClass = getattr(extModule, extensionValueClass)
-                                                extClass.add_extension(tempConcept, row[i])
-                                                #tempConcept.extension.append(Extension(row[i]))
-                                                foundOneExt = True
-                                                break
-                                        if not foundOneExt:
-                                            # default type if none found in meta
-                                            prop_type = next((one.type.name for one in self.property if one.code == headingList[i]), "string")
-                                            tempConcept.property.append(CSConcept.ConceptProperty(headingList[i]+"|"+row[i]+"|"+prop_type))
+                                    elif extension_class := get_easy_extension(headingList[i]):
+                                        extension_class.add_extension(tempConcept, row[i])
+                                    else: # everything else should be a property (aka easyProperties)
+                                        # default type if none found in meta
+                                        prop_type = next((one.type.name for one in self.property if one.code == headingList[i]), "string")
+                                        tempConcept.property.append(CSConcept.ConceptProperty(headingList[i]+"|"+row[i]+"|"+prop_type))
                                 elif self.resource == self.resource.ValueSet:
                                     if 'system' == headingList[i]: tempConcept.system = row[i]
                                     elif 'version' == headingList[i]: tempConcept.version = row[i]
@@ -422,20 +417,12 @@ class PropCsvAndMaster():
                                     elif 'parentByConceptOrder' == headingList[i]: # special handling of malac-ct addition if conceptOrder is used
                                         tempConcept.parentByConceptOrder = int(row[i])
                                         self.parenting_by = ParentingBy.set_unchangeable_parenting_by(self.parenting_by, ParentingBy.conceptOrder)
-                                    else: # Everything else should be a known extension or unknown designation (aka easyDesignation & easyExtensions),
+                                    elif extension_class := get_easy_extension(headingList[i]):
+                                        extension_class.add_extension(tempConcept, row[i])
+                                    else: # Everything else should be a designation (aka easyDesignation),
                                         # with a designation use inside https://termgit.elga.gv.at/CodeSystem/austrian-designation-use.
                                         # The valueset author should be aware that the CodeSystem should have that designations
-                                        foundOneExt = False
-                                        for extensionValueModule, extensionValueClass in extensions_dict.values():
-                                            if extensionValueClass.lower() == headingList[i].lower():
-                                                extModule = __import__(extensionValueModule)
-                                                extClass = getattr(extModule, extensionValueClass)
-                                                extClass.add_extension(tempConcept, row[i])
-                                                #tempConcept.extension.append(Extension(row[i]))
-                                                foundOneExt = True
-                                                break
-                                        if not foundOneExt:
-                                            tempConcept.designation.append(ConceptDesignation("|https://termgit.elga.gv.at/CodeSystem/austrian-designation-use^^"+headingList[i]+"^"+headingList[i]+"^|"+row[i]))
+                                        tempConcept.designation.append(ConceptDesignation("|https://termgit.elga.gv.at/CodeSystem/austrian-designation-use^^"+headingList[i]+"^"+headingList[i]+"^|"+row[i]))
 
 
                         # check for some invalid combinations on a concept level
@@ -1050,6 +1037,9 @@ class PropCsvAndMaster():
     def get_copyright(self):
         return self.copyright if hasattr(self,"copyright") else None
 
+    def get_resource_extension(self):
+        return self.resource_extension if hasattr(self,"resource_extension") else {}
+
     @trim_output
     def get_immutable(self):
         return self.immutable if hasattr(self,"immutable") else None
@@ -1433,6 +1423,7 @@ class PropCsvAndMaster():
                 csv_meta.append(("jurisdiction",oneJurisdiction))
         if tmp := self.get_purpose(): csv_meta.append(("purpose",tmp))
         if tmp := self.get_copyright(): csv_meta.append(("copyright",tmp))
+        csv_meta.extend(self.get_resource_extension().items())
         if (tmp := parse_boolean(self.get_immutable(), "immutable")) is not None: csv_meta.append(("immutable",str(tmp).lower()))
         if tmp := self.get_lockeddate(): csv_meta.append(("lockedDate",tmp))
         if tmp := self.get_inactive(): csv_meta.append(("inactive",tmp))
